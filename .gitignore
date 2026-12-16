@@ -5,4 +5,8 @@ dist
 .env.*
 screenshots
 artifacts
+attachments
 *.log
+.tanstack
+.grok
+.node_modules.lock
