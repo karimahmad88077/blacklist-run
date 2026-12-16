@@ -1,0 +1,85 @@
+declare module "three" {
+  class Base {
+    constructor(...args: any[]);
+    [key: string]: any;
+  }
+  export class Object3D extends Base {}
+  export class Group extends Base {}
+  export class Mesh extends Base {}
+  export class Light extends Base {}
+  export class Scene extends Base {}
+  export class WebGLRenderer extends Base {}
+  export class PerspectiveCamera extends Base {}
+  export class Fog extends Base {}
+  export class Color extends Base {}
+  export class HemisphereLight extends Base {}
+  export class DirectionalLight extends Base {}
+  export class AmbientLight extends Base {}
+  export class ShaderMaterial extends Base {}
+  export class MeshStandardMaterial extends Base {}
+  export class MeshPhysicalMaterial extends Base {}
+  export class MeshBasicMaterial extends Base {}
+  export class Material extends Base {}
+  export class SphereGeometry extends Base {}
+  export class CircleGeometry extends Base {}
+  export class BufferGeometry extends Base {}
+  export class Float32BufferAttribute extends Base {}
+  export class BoxGeometry extends Base {}
+  export class InstancedMesh extends Base {}
+  export class CylinderGeometry extends Base {}
+  export class PlaneGeometry extends Base {}
+  export class ConeGeometry extends Base {}
+  export class PointLight extends Base {}
+  export class Vector2 extends Base {}
+  export class Vector3 extends Base {}
+  export class CanvasTexture extends Base {}
+  export class PMREMGenerator extends Base {}
+  export const SRGBColorSpace: any;
+  export const ACESFilmicToneMapping: any;
+  export const BackSide: any;
+  export const DoubleSide: any;
+  export const ClampToEdgeWrapping: any;
+  export const RepeatWrapping: any;
+}
+
+declare module "three/addons/environments/RoomEnvironment.js" {
+  export class RoomEnvironment {
+    constructor(...args: any[]);
+    [key: string]: any;
+  }
+}
+
+declare module "three/addons/postprocessing/EffectComposer.js" {
+  export class EffectComposer {
+    constructor(...args: any[]);
+    [key: string]: any;
+  }
+}
+
+declare module "three/addons/postprocessing/OutputPass.js" {
+  export class OutputPass {
+    constructor(...args: any[]);
+    [key: string]: any;
+  }
+}
+
+declare module "three/addons/postprocessing/RenderPass.js" {
+  export class RenderPass {
+    constructor(...args: any[]);
+    [key: string]: any;
+  }
+}
+
+declare module "three/addons/postprocessing/UnrealBloomPass.js" {
+  export class UnrealBloomPass {
+    constructor(...args: any[]);
+    [key: string]: any;
+  }
+}
+
+declare module "three/addons/postprocessing/ShaderPass.js" {
+  export class ShaderPass {
+    constructor(...args: any[]);
+    [key: string]: any;
+  }
+}
