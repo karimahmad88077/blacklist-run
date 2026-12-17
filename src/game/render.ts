@@ -13,15 +13,13 @@ import { project, sample, type Theme, type Track } from "./track";
 import { buildBlenderCarVisual, buildCarVisual, type CarVisual } from "./render-car";
 import { buildCity } from "./render-city";
 import { WeatherFX } from "./render-weather";
+import { surfaceMaps } from "./render-surfaces";
 import {
   blobTexture,
   checkerTexture,
   glowTexture,
   groundTexture,
   mulberry,
-  roadTexture,
-  roadNormalTexture,
-  roadRoughnessTexture,
   sidewalkTexture,
   signTexture,
 } from "./render-util";
@@ -245,8 +243,8 @@ export class RaceGraphics {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.99;
-    this.renderer.setClearColor(0x0a0d14, 1);
+    this.renderer.toneMappingExposure = 0.78;
+    this.renderer.setClearColor(0x171b1c, 1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.camera = new THREE.PerspectiveCamera(64, 1, 0.2, 1500);
@@ -298,9 +296,9 @@ export class RaceGraphics {
   }
 
   private addSky(theme: Theme): void {
-    const cloudyTop = new THREE.Color(theme.skyTop).lerp(new THREE.Color("#77858d"), 0.7);
-    const cloudyHorizon = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color("#c1c5c4"), 0.62);
-    const glow = cloudyHorizon.clone().lerp(new THREE.Color("#e2e2dc"), 0.38);
+    const cloudyTop = new THREE.Color("#465154").lerp(new THREE.Color("#788083"), 0.34);
+    const cloudyHorizon = new THREE.Color("#a6aaa5").lerp(new THREE.Color("#d2cabe"), 0.28);
+    const glow = cloudyHorizon.clone().lerp(new THREE.Color("#e1d8c9"), 0.3);
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -309,7 +307,7 @@ export class RaceGraphics {
         top: { value: cloudyTop },
         horizon: { value: cloudyHorizon },
         glow: { value: glow },
-        sunColor: { value: new THREE.Color("#fff1d6") },
+         sunColor: { value: new THREE.Color("#e8d6b4") },
         time: { value: 0 },
       },
       vertexShader: SKY_VERT,
@@ -377,9 +375,9 @@ export class RaceGraphics {
     this.activeCars = cars;
     const theme = track.theme;
 
-    const horizon = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color("#b9c2c5"), 0.58);
-    const fogCol = horizon.clone().lerp(new THREE.Color("#707d84"), 0.4);
-    this.scene.fog = new THREE.Fog(fogCol, this.coarse ? 42 : 54, this.coarse ? 240 : 390);
+    const horizon = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color("#aeb7b5"), 0.78);
+      const fogCol = horizon.clone().lerp(new THREE.Color("#687275"), 0.46);
+    this.scene.fog = new THREE.Fog(fogCol, this.coarse ? 54 : 72, this.coarse ? 260 : 430);
     this.renderer.setClearColor(fogCol, 1);
 
     this.addSky(theme);
@@ -387,13 +385,13 @@ export class RaceGraphics {
     this.loadHDREnvironment();
 
     const hemi = new THREE.HemisphereLight(
-      new THREE.Color("#d0d9dc"),
-      new THREE.Color("#515b60"),
+      new THREE.Color("#c1c9c9"),
+      new THREE.Color("#3c4445"),
       1.12,
     );
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xe3e8e7, 1.36);
+    const sun = new THREE.DirectionalLight(0xd6dedc, 0.92);
     sun.castShadow = true;
     const sm = this.coarse ? 1024 : 2048;
     sun.shadow.mapSize.set(sm, sm);
@@ -412,16 +410,15 @@ export class RaceGraphics {
     this.scene.add(sun.target);
     this.sun = sun;
 
-    const fill = new THREE.DirectionalLight(0xaec4d1, 0.78);
+    const fill = new THREE.DirectionalLight(0x9eafb2, 0.35);
     fill.position.set(-40, 32, 60);
     this.scene.add(fill);
-    this.scene.add(new THREE.AmbientLight(0xbac8cf, 0.3));
+    this.scene.add(new THREE.AmbientLight(0x9aa6a7, 0.28));
 
     this.addGround();
     this.addRoad(track);
     this.addSidewalks(track);
     this.addCurbs(track);
-    this.addTrees(track);
     this.addCity(track);
     this.addLamps(track);
     this.addGates(track);
@@ -578,25 +575,59 @@ export class RaceGraphics {
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const map = this.keep(roadTexture());
-    const normalMap = this.keep(roadNormalTexture());
-    const roughnessMap = this.keep(roadRoughnessTexture());
+    const surface = surfaceMaps((res) => this.keep(res), "asphalt_02");
+    const map = surface.map;
+    const normalMap = surface.normalMap;
+    const roughnessMap = surface.roughnessMap;
     const mat = this.keep(new THREE.MeshPhysicalMaterial({
       map,
       normalMap,
-      normalScale: new THREE.Vector2(0.12, 0.12),
+       normalScale: new THREE.Vector2(0.23, 0.23),
       roughnessMap,
       color: 0xffffff,
-      roughness: 0.58,
-      metalness: 0.08,
-      clearcoat: 0.58,
-      clearcoatRoughness: 0.24,
-      envMapIntensity: 0.9,
+       roughness: 0.73,
+       metalness: 0.03,
+       clearcoat: 0.24,
+       clearcoatRoughness: 0.38,
+       envMapIntensity: 0.44,
       side: THREE.DoubleSide,
     }));
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     this.scene.add(mesh);
+
+    // Lane markings are separate geometry so the asphalt can use a real surface map.
+    const markingGeo = this.keep(new THREE.BoxGeometry(0.105, 0.014, 2.6));
+    const markingMat = this.keep(new THREE.MeshStandardMaterial({ color: 0xd7d5c8, roughness: 0.72, metalness: 0.01 }));
+    const yellowMat = this.keep(new THREE.MeshStandardMaterial({ color: 0xc69332, roughness: 0.74, metalness: 0.01 }));
+    const marks = new THREE.InstancedMesh(markingGeo, markingMat, Math.min(220, Math.ceil(track.total / 8) * 2));
+    const center = new THREE.InstancedMesh(markingGeo, yellowMat, Math.min(220, Math.ceil(track.total / 7) * 2));
+    const marker = new THREE.Object3D();
+    let whiteCount = 0;
+    let yellowCount = 0;
+    for (let s = 8; s < track.total; s += 8) {
+      const sm = sample(track, s);
+      const yaw = Math.atan2(sm.tx, sm.tz);
+      for (const lat of [-track.width * 0.25, track.width * 0.25]) {
+        marker.position.set(sm.x + sm.rx * lat, 0.048, sm.z + sm.rz * lat);
+        marker.rotation.set(0, yaw, 0);
+        marker.updateMatrix();
+        marks.setMatrixAt(whiteCount++, marker.matrix);
+      }
+      if (s % 16 < 8) {
+        for (const lat of [-0.18, 0.18]) {
+          marker.position.set(sm.x + sm.rx * lat, 0.051, sm.z + sm.rz * lat);
+          marker.rotation.set(0, yaw, 0);
+          marker.updateMatrix();
+          center.setMatrixAt(yellowCount++, marker.matrix);
+        }
+      }
+    }
+    marks.count = whiteCount;
+    center.count = yellowCount;
+    marks.instanceMatrix.needsUpdate = true;
+    center.instanceMatrix.needsUpdate = true;
+    this.scene.add(marks, center);
   }
 
   private addSidewalks(track: Track): void {
@@ -664,7 +695,7 @@ export class RaceGraphics {
         dummy.scale.set(0.38, 0.28, 3.05);
         dummy.updateMatrix();
         mesh.setMatrixAt(n, dummy.matrix);
-        color.set((band + (side < 0 ? 1 : 0)) % 2 === 0 ? 0xf4f4f2 : 0x1a1c20);
+        color.set((band + (side < 0 ? 1 : 0)) % 2 === 0 ? 0x8f8d84 : 0x686965);
         mesh.setColorAt(n, color);
         n++;
       }
@@ -1018,17 +1049,17 @@ export class RaceGraphics {
       composer.addPass(new RenderPass(this.scene, this.camera));
       if (!this.coarse) {
         const ao = new GTAOPass(this.scene, this.camera, w, h);
-        ao.blendIntensity = 0.38;
-        ao.updateGtaoMaterial({ radius: 0.65, distanceExponent: 1.2, thickness: 0.45, scale: 1, samples: 8 });
+        ao.blendIntensity = 0.52;
+        ao.updateGtaoMaterial({ radius: 0.72, distanceExponent: 1.3, thickness: 0.6, scale: 1, samples: 12 });
         ao.updatePdMaterial({ radius: 4, rings: 2, samples: 8 });
         composer.addPass(ao);
         this.ao = ao;
       }
       const bloom = new UnrealBloomPass(
         new THREE.Vector2(w, h),
-        this.coarse ? 0.15 : 0.19,
-        this.coarse ? 0.42 : 0.5,
-        0.9,
+          this.coarse ? 0.08 : 0.11,
+          this.coarse ? 0.38 : 0.44,
+          0.92,
       );
       composer.addPass(bloom);
       const grade = new ShaderPass(GRADE_SHADER);
@@ -1095,12 +1126,14 @@ export class RaceGraphics {
       const fovTarget = 72 + Math.min(10, speed * 0.12) + (boost ? 4 : 0);
       this.camFov += (fovTarget - this.camFov) * damp(5.0, dt);
     } else {
-      const far = mode === "far";
-      const baseDist = far ? 9.4 : 4.55;
-      const baseHeight = far ? 3.2 : 1.78;
-      const baseFov = far ? 58 : 63;
-      const gainDist = far ? 2.4 : 1.9;
-      const fovGain = far ? 0.15 : 0.21;
+       const far = mode === "far";
+       // MW's close camera is low and cinematic, while leaving enough road
+       // visible to read the next corner and the rival's line.
+       const baseDist = far ? 10.8 : 6.15;
+       const baseHeight = far ? 2.65 : 1.48;
+       const baseFov = far ? 58 : 61;
+       const gainDist = far ? 2.7 : 2.25;
+       const fovGain = far ? 0.14 : 0.19;
       if (first) {
         this.camYaw = player.yaw;
         this.camDist = baseDist + Math.min(gainDist, speed * 0.024);
@@ -1129,8 +1162,8 @@ export class RaceGraphics {
       this.camera.position.copy(_desired);
 
       const lookYaw = this.camYaw + this.steerS * (reduceMotion ? 0 : 0.07);
-      const lookDist = (far ? 9.5 : 8.5) + Math.min(6.5, speed * 0.12);
-      _look.set(player.x - Math.sin(lookYaw) * lookDist, far ? 1.2 : 1.05, player.z - Math.cos(lookYaw) * lookDist);
+       const lookDist = (far ? 12 : 11.2) + Math.min(7.5, speed * 0.12);
+       _look.set(player.x - Math.sin(lookYaw) * lookDist, far ? 1.18 : 0.98, player.z - Math.cos(lookYaw) * lookDist);
       if (first) this.lookS.copy(_look);
       else this.lookS.lerp(_look, damp(reduceMotion ? 20 : 12, dt));
 
@@ -1211,7 +1244,7 @@ export class RaceGraphics {
       this.gradePass.uniforms["amount"].value = reduceMotion ? 0 : Math.min(0.009, pull * 0.00028);
       this.gradePass.uniforms["time"].value = reduceMotion ? 0 : t;
     }
-    if (this.bloom) this.bloom.strength = (this.coarse ? 0.15 : 0.19) + (player.boost > 0 ? 0.08 : 0);
+     if (this.bloom) this.bloom.strength = (this.coarse ? 0.08 : 0.11) + (player.boost > 0 ? 0.1 : 0);
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
     this.drawMap(sim);

@@ -11,12 +11,17 @@ export class EngineAudio {
 
   unlock(): void {
     if (this.ctx) {
-      if (this.ctx.state === "suspended") void this.ctx.resume();
+      if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => undefined);
       return;
     }
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
-    const ctx = new Ctx();
+    let ctx: AudioContext;
+    try {
+      ctx = new Ctx();
+    } catch {
+      return;
+    }
     const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
@@ -36,8 +41,8 @@ export class EngineAudio {
   }
 
   update(speed: number, throttle: number, boost: boolean): void {
-    if (!this.osc || !this.gain || !this.filter || !this.ctx) return;
-    if (this.ctx.state === "suspended") void this.ctx.resume();
+    if (!this.osc || !this.gain || !this.filter || !this.ctx || this.ctx.state === "closed") return;
+    if (this.ctx.state === "suspended") void this.ctx.resume().catch(() => undefined);
     const spd = Math.abs(speed);
     this.osc.frequency.value = 42 + spd * 1.55 + (boost ? 28 : 0);
     this.filter.frequency.value = 280 + spd * 8 + throttle * 180;
@@ -46,7 +51,7 @@ export class EngineAudio {
   }
 
   blip(freq = 740): void {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx || this.ctx.state === "closed" || this.muted) return;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = "square";

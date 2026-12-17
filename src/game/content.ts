@@ -103,12 +103,12 @@ const night = (
   skyline: Theme["skyline"],
   signs: string[],
 ): Theme => ({
-  fog: "#d7c4a4",
-  skyTop: "#2f5f9a",
-  skyHorizon: "#f2c48a",
+  fog: "#a5aaa5",
+  skyTop: "#4c575a",
+  skyHorizon: "#c3bbaa",
   glow,
   neon,
-  building: "#cbbba4",
+  building: "#82796b",
   skyline,
   signs,
 });
@@ -279,7 +279,7 @@ export const CARS: CarDef[] = [
     grip: 5.6,
     turn: 1.9,
     nitro: 1,
-    color: "#e7e2d6",
+    color: "#71838d",
   },
   {
     id: "nightline",

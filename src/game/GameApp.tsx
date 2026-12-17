@@ -867,60 +867,60 @@ function RaceScreen({
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       <div className="vignette pointer-events-none absolute inset-0" />
       <div className="pointer-events-none absolute inset-0 z-10 flex flex-col">
-        <div className="flex items-start justify-between gap-3 p-3">
+        <div className="flex items-start justify-between gap-3 p-3 md:p-5">
           <div className="shrink-0">
             <div className="flex gap-1.5 md:gap-2">
-              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center gap-1 rounded-lg border border-line bg-bg/80 px-2.5 text-sm md:px-3" onClick={() => setPaused(true)}>
+              <button type="button" className="pointer-events-auto inline-flex min-h-10 items-center gap-1 border-l-2 border-amber bg-black/65 px-2.5 text-xs uppercase tracking-widest backdrop-blur-sm md:px-3" onClick={() => setPaused(true)}>
                 <Pause className="size-4" /> Jeda
               </button>
-              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center rounded-lg border border-line bg-bg/80 px-2.5 text-sm md:px-3" onClick={() => engineRef.current?.respawn()}>
+              <button type="button" className="pointer-events-auto inline-flex min-h-10 items-center border-l-2 border-white/50 bg-black/65 px-2.5 text-xs uppercase tracking-widest backdrop-blur-sm md:px-3" onClick={() => engineRef.current?.respawn()}>
                 Reset
               </button>
-              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center rounded-lg border border-line bg-bg/80 px-2.5 text-sm md:px-3" onClick={onExit}>
+              <button type="button" className="pointer-events-auto inline-flex min-h-10 items-center border-l-2 border-white/50 bg-black/65 px-2.5 text-xs uppercase tracking-widest backdrop-blur-sm md:px-3" onClick={onExit}>
                 Menu
               </button>
             </div>
           </div>
-          <div className="shrink-0 text-center">
-            <div ref={placeRef} className="font-display text-3xl leading-none text-amber">
+          <div className="shrink-0 text-center drop-shadow-lg">
+            <div ref={placeRef} className="font-display text-4xl leading-none text-amber md:text-5xl">
               P1
             </div>
-            <div ref={lapRef} className="mt-1 text-sm">
+            <div ref={lapRef} className="mt-1 text-[10px] uppercase tracking-[0.28em] text-white/90">
               LAP 1
             </div>
-            <div ref={timeRef} className="text-xs tabular text-muted">
+            <div ref={timeRef} className="text-[10px] tabular text-white/60">
               0:00.00
             </div>
           </div>
-          <canvas ref={mapRef} width={180} height={180} className="h-16 w-16 rounded-lg border border-line md:h-36 md:w-36" />
+          <canvas ref={mapRef} width={180} height={180} className="h-20 w-20 border-2 border-amber/50 bg-black/45 shadow-2xl md:h-32 md:w-32" />
         </div>
-        <div ref={bannerRef} className="px-4 text-center font-display text-2xl tracking-wide text-amber" />
-        <div className={`mt-auto px-3 md:pb-5 ${isDrag ? "pb-[14rem]" : "pb-40"}`}>
-          <div className="w-full max-w-xs rounded-lg bg-bg/75 px-3 py-2 md:max-w-sm">
+        <div ref={bannerRef} className="px-4 text-center font-display text-xl uppercase tracking-[0.22em] text-amber drop-shadow-lg" />
+        <div className={`mt-auto flex justify-end px-3 md:px-5 md:pb-5 ${isDrag ? "pb-[14rem]" : "pb-40"}`}>
+          <div className="w-full max-w-[18rem] border-r-2 border-amber bg-black/66 px-4 py-3 shadow-2xl backdrop-blur-[2px] md:max-w-xs">
             <button
               type="button"
-              className="pointer-events-auto mb-1 inline-flex min-h-8 items-center gap-1.5 rounded border border-line bg-bg/70 px-2 text-xs tracking-wide text-fg"
+              className="pointer-events-auto mb-2 inline-flex min-h-7 items-center gap-1.5 border-b border-white/20 px-0.5 text-[10px] uppercase tracking-[0.18em] text-white/75"
               onClick={() => engineRef.current?.cycleCamera()}
             >
               <Camera className="size-3.5" /> Kamera: {CAMERA_LABEL[camMode]} <span className="text-muted">· C</span>
             </button>
-            <div ref={speedRef} className="font-display text-6xl leading-none tabular md:text-7xl">
+            <div ref={speedRef} className="font-display text-6xl leading-none tabular text-white drop-shadow-md md:text-7xl">
               0
             </div>
-            <p className="-mt-1 text-xs tracking-widest text-amber">KM/J</p>
+            <p className="-mt-1 text-[10px] font-bold tracking-[0.35em] text-amber">KM/J</p>
             <div className="mt-2 w-full">
-              <div className="mb-1 flex items-center justify-between gap-3 text-xs tracking-widest text-muted">
+              <div className="mb-1 flex items-center justify-between gap-3 text-[10px] uppercase tracking-[0.22em] text-white/60">
                 <span className="shrink-0">NITRO</span>
                 <span ref={gapRef} className="truncate text-right"> </span>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-line">
-                <div ref={nitroRef} className="h-full w-0 bg-cyan" />
+              <div className="h-1 overflow-hidden bg-white/20">
+                <div ref={nitroRef} className="h-full w-0 bg-amber" />
               </div>
               <div ref={meterRef} className="mt-2 flex items-center gap-2 text-xs tracking-widest" style={{ display: "none" }}>
                 <span ref={gearRef} className="shrink-0 text-amber">
                   GIGI 1
                 </span>
-                <div className="h-2 min-w-16 flex-1 overflow-hidden rounded-full bg-line">
+                <div className="h-1 min-w-16 flex-1 overflow-hidden bg-white/20">
                   <div ref={rpmRef} className="h-full w-0 bg-amber" />
                 </div>
               </div>

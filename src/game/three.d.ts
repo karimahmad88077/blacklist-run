@@ -38,6 +38,8 @@ declare module "three" {
   export class Vector2 extends Base {}
   export class Vector3 extends Base {}
   export class CanvasTexture extends Base {}
+  export class Texture extends Base {}
+  export class TextureLoader extends Base {}
   export class PMREMGenerator extends Base {}
   export const SRGBColorSpace: any;
   export const NoColorSpace: any;

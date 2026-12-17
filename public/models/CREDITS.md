@@ -18,3 +18,10 @@
 - Source: https://polyhaven.com/a/overcast_soil_puresky
 - License: **CC0 1.0**, https://polyhaven.com/license
 - Used as an HDR environment for image-based illumination and reflections.
+
+## Surface textures
+
+- Asphalt 02: https://polyhaven.com/a/asphalt_02
+- Painted Plaster Wall: https://polyhaven.com/a/painted_plaster_wall
+- License: **CC0 1.0**, https://polyhaven.com/license
+- Downloaded at 1K resolution and bundled locally for road and building materials.
