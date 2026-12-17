@@ -9,6 +9,7 @@ declare module "three" {
   export class Light extends Base {}
   export class Scene extends Base {}
   export class WebGLRenderer extends Base {}
+  export class WebGLRenderTarget extends Base {}
   export class PerspectiveCamera extends Base {}
   export class Fog extends Base {}
   export class Color extends Base {}
@@ -29,17 +30,37 @@ declare module "three" {
   export class CylinderGeometry extends Base {}
   export class PlaneGeometry extends Base {}
   export class ConeGeometry extends Base {}
+  export class TorusGeometry extends Base {}
+  export class ExtrudeGeometry extends Base {}
+  export class Shape extends Base {}
+  export class IcosahedronGeometry extends Base {}
   export class PointLight extends Base {}
   export class Vector2 extends Base {}
   export class Vector3 extends Base {}
   export class CanvasTexture extends Base {}
   export class PMREMGenerator extends Base {}
   export const SRGBColorSpace: any;
+  export const NoColorSpace: any;
   export const ACESFilmicToneMapping: any;
   export const BackSide: any;
   export const DoubleSide: any;
   export const ClampToEdgeWrapping: any;
   export const RepeatWrapping: any;
+  export const PCFSoftShadowMap: any;
+  export const PCFShadowMap: any;
+  export const HalfFloatType: any;
+  export const AdditiveBlending: any;
+}
+
+declare module "three/addons/geometries/RoundedBoxGeometry.js" {
+  export class RoundedBoxGeometry {
+    constructor(width?: number, height?: number, depth?: number, segments?: number, radius?: number);
+    [key: string]: any;
+  }
+}
+
+declare module "three/addons/utils/BufferGeometryUtils.js" {
+  export function mergeVertices(geometry: any, tolerance?: number): any;
 }
 
 declare module "three/addons/environments/RoomEnvironment.js" {
