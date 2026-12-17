@@ -166,6 +166,16 @@ function wrapAngle(a: number): number {
   return Math.atan2(Math.sin(a), Math.cos(a));
 }
 
+export type CameraMode = "near" | "far" | "cockpit";
+export const CAMERA_MODES: CameraMode[] = ["near", "far", "cockpit"];
+/** Remembered across races so the chosen view sticks. */
+let preferredCamera: CameraMode = "near";
+export const CAMERA_LABEL: Record<CameraMode, string> = {
+  near: "Belakang Dekat",
+  far: "Belakang Jauh",
+  cockpit: "Kokpit Sopir",
+};
+
 export class RaceGraphics {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -199,6 +209,11 @@ export class RaceGraphics {
   private coarse: boolean;
   private blobTex: THREE.CanvasTexture;
   private glowTex: THREE.CanvasTexture;
+  private camMode: CameraMode = preferredCamera;
+  private cockpit: THREE.Group | null = null;
+  private cockpitWheel: THREE.Object3D | null = null;
+  private playerRoll = 0;
+  onCameraChange: ((mode: CameraMode) => void) | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -227,6 +242,27 @@ export class RaceGraphics {
     const item = res as { dispose?: () => void };
     if (item && typeof item.dispose === "function") this.bins.push(item as { dispose: () => void });
     return res;
+  }
+
+  getCameraMode(): CameraMode {
+    return this.camMode;
+  }
+
+  setCameraMode(mode: CameraMode): void {
+    if (mode === this.camMode) return;
+    const fromCockpit = this.camMode === "cockpit";
+    this.camMode = mode;
+    preferredCamera = mode;
+    // Snap the camera cleanly when entering or leaving the cockpit view.
+    if (fromCockpit !== (mode === "cockpit")) this.camReady = false;
+    this.onCameraChange?.(mode);
+  }
+
+  cycleCamera(): CameraMode {
+    const idx = CAMERA_MODES.indexOf(this.camMode);
+    const next = CAMERA_MODES[(idx + 1) % CAMERA_MODES.length]!;
+    this.setCameraMode(next);
+    return next;
   }
 
   private rbox(w: number, h: number, d: number, r = 0.04): THREE.BufferGeometry {
@@ -338,14 +374,96 @@ export class RaceGraphics {
 
     this.visuals = cars.map((car) => this.buildCar(car, car.isPlayer));
     for (const v of this.visuals) this.scene.add(v.group);
+    this.addCockpit(cars);
     this.bounds = boundsOf(track);
     this.camReady = false;
     this.resize();
   }
 
+  /** Simple first-person cockpit rig that follows the player's car. */
+  private addCockpit(cars: CarSim[]): void {
+    const player = cars.find((c) => c.isPlayer);
+    const group = new THREE.Group();
+    group.visible = false;
+    const shell = this.keep(new THREE.MeshStandardMaterial({ color: 0x15181f, roughness: 0.82, metalness: 0.12 }));
+    const shellSoft = this.keep(new THREE.MeshStandardMaterial({ color: 0x1e222b, roughness: 0.9, metalness: 0.05 }));
+    const paint = this.keep(
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(player?.color ?? "#e7e2d6"), roughness: 0.38, metalness: 0.45 }),
+    );
+    const clusterMat = this.keep(
+      new THREE.MeshStandardMaterial({
+        color: 0x061019,
+        emissive: 0x2ee6ff,
+        emissiveIntensity: 1.9,
+        roughness: 0.3,
+      }),
+    );
+    const amberMat = this.keep(
+      new THREE.MeshStandardMaterial({
+        color: 0x1c0f02,
+        emissive: 0xff9f1c,
+        emissiveIntensity: 1.5,
+        roughness: 0.35,
+      }),
+    );
+
+    const add = (geo: THREE.BufferGeometry, mat: unknown, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.rotation.set(rx, ry, rz);
+      group.add(m);
+      return m;
+    };
+
+    // dashboard + binnacle hood
+    add(this.rbox(1.42, 0.2, 0.42, 0.06), shell, 0, 0.88, -0.68);
+    add(this.rbox(1.34, 0.07, 0.2, 0.03), shellSoft, 0, 0.995, -0.78);
+    add(this.rbox(0.52, 0.13, 0.12, 0.04), shellSoft, 0.34, 1.005, -0.66);
+    add(this.rbox(0.4, 0.075, 0.02, 0.01), clusterMat, 0.34, 1.0, -0.598);
+    add(this.rbox(0.5, 0.035, 0.05, 0.012), amberMat, 0.34, 1.008, -0.594);
+    // centre console + vents
+    add(this.rbox(0.34, 0.2, 0.5, 0.05), shellSoft, -0.02, 0.74, -0.5);
+    add(this.rbox(0.12, 0.05, 0.03, 0.012), amberMat, -0.16, 0.94, -0.625);
+    add(this.rbox(0.12, 0.05, 0.03, 0.012), amberMat, 0.02, 0.94, -0.625);
+    // A-pillars and roof header
+    for (const s of [-1, 1]) {
+      add(this.rbox(0.075, 0.95, 0.09, 0.028), shell, s * 0.7, 1.12, -0.52, -0.52, 0, s * 0.16);
+      add(this.rbox(0.11, 0.1, 0.7, 0.03), paint, s * 0.765, 0.94, -0.42);
+    }
+    add(this.rbox(1.5, 0.08, 0.28, 0.03), shellSoft, 0, 1.6, -0.52);
+    add(this.rbox(0.05, 0.2, 0.04, 0.012), shell, 0, 1.46, -0.5);
+    add(this.rbox(0.26, 0.07, 0.045, 0.02), shell, 0, 1.33, -0.5);
+    // steering wheel (tilted column facing the driver)
+    const wheelTilt = new THREE.Group();
+    wheelTilt.position.set(0.34, 0.9, -0.3);
+    wheelTilt.rotation.x = -0.38;
+    group.add(wheelTilt);
+    const spin = new THREE.Group();
+    wheelTilt.add(spin);
+    const rim = new THREE.Mesh(this.keep(new THREE.TorusGeometry(0.17, 0.023, 10, 26)), shellSoft);
+    spin.add(rim);
+    const hub = new THREE.Mesh(this.keep(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14)), shell);
+    hub.rotation.x = Math.PI / 2;
+    spin.add(hub);
+    for (const ang of [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3]) {
+      const spoke = new THREE.Mesh(this.rbox(0.035, 0.15, 0.028, 0.01), shell);
+      spoke.position.set(Math.sin(ang) * 0.085, -Math.cos(ang) * 0.085, 0);
+      spoke.rotation.z = ang;
+      spin.add(spoke);
+    }
+    const band = new THREE.Mesh(this.keep(new THREE.TorusGeometry(0.172, 0.006, 6, 26, Math.PI * 0.5)), paint);
+    band.rotation.z = Math.PI * 0.25;
+    spin.add(band);
+    this.cockpitWheel = spin;
+    this.cockpit = group;
+    this.scene.add(group);
+  }
+
   private clearWorld(): void {
     for (const v of this.visuals) this.scene.remove(v.group);
     this.visuals = [];
+    this.cockpit = null;
+    this.cockpitWheel = null;
     this.gates = [];
     this.sky = null;
     this.skyMat = null;
@@ -376,6 +494,7 @@ export class RaceGraphics {
 
   private addRoad(track: Track): void {
     const n = track.points.length;
+    const segCount = track.open ? n - 1 : n;
     const pos: number[] = [];
     const uv: number[] = [];
     const idx: number[] = [];
@@ -387,7 +506,7 @@ export class RaceGraphics {
       const v = track.cum[i]! / 28;
       uv.push(0, v, 1, v);
     }
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < segCount; i++) {
       const a = i * 2;
       const b = ((i + 1) % n) * 2;
       idx.push(a, b, a + 1, b, b + 1, a + 1);
@@ -413,6 +532,7 @@ export class RaceGraphics {
 
   private addSidewalks(track: Track): void {
     const n = track.points.length;
+    const segCount = track.open ? n - 1 : n;
     const half = track.width * 0.5;
     const tex = this.keep(sidewalkTexture());
     const base = new THREE.Color(track.theme.building).lerp(new THREE.Color("#ffffff"), 0.5);
@@ -439,7 +559,7 @@ export class RaceGraphics {
         const v = track.cum[i]! / 3.2;
         uv.push(0, v, 1.4, v);
       }
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < segCount; i++) {
         const a = i * 2;
         const b = ((i + 1) % n) * 2;
         idx.push(a, b, a + 1, b, b + 1, a + 1);
@@ -695,7 +815,6 @@ export class RaceGraphics {
   }
 
   private addStartLine(track: Track): void {
-    const sm = sample(track, 4);
     const geo = this.keep(new THREE.PlaneGeometry(track.width * 0.92, 2.4));
     const mat = this.keep(
       new THREE.MeshStandardMaterial({
@@ -706,12 +825,16 @@ export class RaceGraphics {
         polygonOffsetFactor: -2,
       }),
     );
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(sm.x, 0.055, sm.z);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.rotation.z = Math.atan2(sm.tx, sm.tz);
-    mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    const positions = track.open ? [4, track.total - 4] : [4];
+    for (const s of positions) {
+      const sm = sample(track, s);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(sm.x, 0.055, sm.z);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = Math.atan2(sm.tx, sm.tz);
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+    }
   }
 
   private buildCar(car: CarSim, player: boolean): CarVisual {
@@ -769,61 +892,92 @@ export class RaceGraphics {
     const player = sim.player;
     const speed = Math.abs(player.speed);
     const boost = player.boost > 0 && !reduceMotion;
+    const t = performance.now() * 0.001;
+    const mode = this.camMode;
     // Most Wanted style chase cam: the horizon stays level, the camera swings
     // after the car on a damped rail (no lag along the road), pulls back and
     // widens its FOV with speed, and leads the look point gently into a turn.
+    // Three views: near chase, far chase and driver-eye cockpit.
     const first = !this.camReady;
-    if (first) {
-      this.camYaw = player.yaw;
-      this.camDist = 5.9 + Math.min(1.9, speed * 0.024);
-      this.camHeight = 2.05 + Math.min(0.35, speed * 0.008);
-      this.camFov = 64 + Math.min(17, speed * 0.21) + (boost ? 6 : 0);
-      this.camRoll = 0;
-      this.steerS = reduceMotion ? 0 : player.steer;
-      this.camReady = true;
-    }
-    const dyaw = wrapAngle(player.yaw - this.camYaw);
-    if (Math.abs(dyaw) > 1.6) this.camYaw = player.yaw;
-    else this.camYaw = wrapAngle(this.camYaw + dyaw * damp(reduceMotion ? 16 : 5.0, dt));
     this.steerS += ((reduceMotion ? 0 : player.steer) - this.steerS) * damp(5.5, dt);
-    this.camDist += (5.9 + Math.min(1.9, speed * 0.024) + (boost ? 0.5 : 0) - this.camDist) * damp(3.0, dt);
-    this.camHeight += (2.05 + Math.min(0.35, speed * 0.008) - this.camHeight) * damp(2.6, dt);
+    const bodyRollS = this.playerRoll;
 
-    const cfx = -Math.sin(this.camYaw);
-    const cfz = -Math.cos(this.camYaw);
-    _desired.set(player.x - cfx * this.camDist, this.camHeight, player.z - cfz * this.camDist);
-    const camPr = project(track, _desired.x, _desired.z, player.seg, 6);
-    const limit = track.width * 0.42;
-    if (Math.abs(camPr.lat) > limit) {
-      const sign = Math.sign(camPr.lat) || 1;
-      _desired.x = camPr.x + camPr.rx * sign * limit;
-      _desired.z = camPr.z + camPr.rz * sign * limit;
+    if (mode === "cockpit") {
+      const fx = -Math.sin(player.yaw);
+      const fz = -Math.cos(player.yaw);
+      const rx = Math.cos(player.yaw);
+      const rz = -Math.sin(player.yaw);
+      const eyeX = player.x + rx * 0.34 - fx * 0.16;
+      const eyeZ = player.z + rz * 0.34 - fz * 0.16;
+      const bob = reduceMotion ? 0 : Math.sin(t * 17) * Math.min(0.012, speed * 0.0004);
+      this.camera.position.set(eyeX, 1.115 + bob, eyeZ);
+      const lookYaw = player.yaw + this.steerS * (reduceMotion ? 0 : 0.05);
+      const lookDist = 18;
+      _look.set(eyeX - Math.sin(lookYaw) * lookDist, 1.03 + bodyRollS * 0.2, eyeZ - Math.cos(lookYaw) * lookDist);
+      if (first) this.lookS.copy(_look);
+      else this.lookS.lerp(_look, damp(reduceMotion ? 20 : 16, dt));
+      const roll = (reduceMotion ? 0 : this.steerS * 0.028) + bodyRollS * 0.7;
+      const crx = Math.cos(lookYaw);
+      const crz = -Math.sin(lookYaw);
+      _up.set(-crx * roll, 1, -crz * roll).normalize();
+      this.camera.up.copy(_up);
+      this.camera.lookAt(this.lookS);
+      this.camReady = true;
+      const fovTarget = 72 + Math.min(10, speed * 0.12) + (boost ? 4 : 0);
+      this.camFov += (fovTarget - this.camFov) * damp(5.0, dt);
+    } else {
+      const far = mode === "far";
+      const baseDist = far ? 9.4 : 5.9;
+      const baseHeight = far ? 3.2 : 2.05;
+      const baseFov = far ? 58 : 64;
+      const gainDist = far ? 2.4 : 1.9;
+      const fovGain = far ? 0.15 : 0.21;
+      if (first) {
+        this.camYaw = player.yaw;
+        this.camDist = baseDist + Math.min(gainDist, speed * 0.024);
+        this.camHeight = baseHeight + Math.min(0.35, speed * 0.008);
+        this.camFov = baseFov + Math.min(far ? 13 : 17, speed * fovGain) + (boost ? 6 : 0);
+        this.camRoll = 0;
+        this.camReady = true;
+      }
+      const dyaw = wrapAngle(player.yaw - this.camYaw);
+      if (Math.abs(dyaw) > 1.6) this.camYaw = player.yaw;
+      else this.camYaw = wrapAngle(this.camYaw + dyaw * damp(reduceMotion ? 16 : 5.0, dt));
+      this.camDist +=
+        (baseDist + Math.min(gainDist, speed * 0.024) + (boost ? 0.5 : 0) - this.camDist) * damp(3.0, dt);
+      this.camHeight += (baseHeight + Math.min(0.35, speed * 0.008) - this.camHeight) * damp(2.6, dt);
+
+      const cfx = -Math.sin(this.camYaw);
+      const cfz = -Math.cos(this.camYaw);
+      _desired.set(player.x - cfx * this.camDist, this.camHeight, player.z - cfz * this.camDist);
+      const camPr = project(track, _desired.x, _desired.z, player.seg, 6);
+      const limit = track.width * 0.42;
+      if (Math.abs(camPr.lat) > limit) {
+        const sign = Math.sign(camPr.lat) || 1;
+        _desired.x = camPr.x + camPr.rx * sign * limit;
+        _desired.z = camPr.z + camPr.rz * sign * limit;
+      }
+      this.camera.position.copy(_desired);
+
+      const lookYaw = this.camYaw + this.steerS * (reduceMotion ? 0 : 0.07);
+      const lookDist = (far ? 9.5 : 8.5) + Math.min(6.5, speed * 0.12);
+      _look.set(player.x - Math.sin(lookYaw) * lookDist, far ? 1.2 : 1.05, player.z - Math.cos(lookYaw) * lookDist);
+      if (first) this.lookS.copy(_look);
+      else this.lookS.lerp(_look, damp(reduceMotion ? 20 : 12, dt));
+
+      if (this.shake > 0.002) {
+        this.camera.position.x += Math.sin(t * 47) * this.shake * 0.45;
+        this.camera.position.y += Math.sin(t * 59 + 1.3) * this.shake * 0.7;
+      }
+      this.camRoll += ((reduceMotion ? 0 : this.steerS * 0.022) - this.camRoll) * damp(3.4, dt);
+      const rx = Math.cos(lookYaw);
+      const rz = -Math.sin(lookYaw);
+      _up.set(-rx * this.camRoll, 1, -rz * this.camRoll).normalize();
+      this.camera.up.copy(_up);
+      this.camera.lookAt(this.lookS);
+      const fovTarget = baseFov + Math.min(far ? 13 : 17, speed * fovGain) + (boost ? 6 : 0);
+      this.camFov += (fovTarget - this.camFov) * damp(3.0, dt);
     }
-    this.camera.position.copy(_desired);
-
-    const lookYaw = this.camYaw + this.steerS * (reduceMotion ? 0 : 0.07);
-    const lookDist = 8.5 + Math.min(6.5, speed * 0.12);
-    _look.set(
-      player.x - Math.sin(lookYaw) * lookDist,
-      1.05,
-      player.z - Math.cos(lookYaw) * lookDist,
-    );
-    if (first) this.lookS.copy(_look);
-    else this.lookS.lerp(_look, damp(reduceMotion ? 20 : 12, dt));
-
-    if (this.shake > 0.002) {
-      const st = performance.now() * 0.001;
-      this.camera.position.x += Math.sin(st * 47) * this.shake * 0.45;
-      this.camera.position.y += Math.sin(st * 59 + 1.3) * this.shake * 0.7;
-    }
-    this.camRoll += ((reduceMotion ? 0 : this.steerS * 0.022) - this.camRoll) * damp(3.4, dt);
-    const rx = Math.cos(lookYaw);
-    const rz = -Math.sin(lookYaw);
-    _up.set(-rx * this.camRoll, 1, -rz * this.camRoll).normalize();
-    this.camera.up.copy(_up);
-    this.camera.lookAt(this.lookS);
-    const fovTarget = 64 + Math.min(17, speed * 0.21) + (boost ? 6 : 0);
-    this.camFov += (fovTarget - this.camFov) * damp(3.0, dt);
     if (Math.abs(this.camera.fov - this.camFov) > 0.01) {
       this.camera.fov = this.camFov;
       this.camera.updateProjectionMatrix();
@@ -832,7 +986,6 @@ export class RaceGraphics {
       this.sky.position.x = this.camera.position.x;
       this.sky.position.z = this.camera.position.z;
     }
-    const t = performance.now() * 0.001;
     if (this.skyMat) this.skyMat.uniforms["time"].value = t;
     if (this.sun) {
       this.sun.target.position.set(player.x, 0, player.z);
@@ -855,6 +1008,12 @@ export class RaceGraphics {
       this.bodyRoll[i] = rollNow;
       vis.group.position.set(car.x, 0, car.z);
       vis.group.rotation.set(0, car.yaw, rollNow);
+      if (car.isPlayer) {
+        this.playerRoll = rollNow;
+        vis.group.visible = mode !== "cockpit";
+      } else {
+        vis.group.visible = true;
+      }
       const spin = (car.speed * dt) / 0.375;
       for (const w of vis.wheels) w.rotateX(spin);
       for (const w of vis.steer) w.rotation.y = -steerNow * 0.38;
@@ -862,6 +1021,20 @@ export class RaceGraphics {
       vis.flame.scale.setScalar(car.boost > 0 ? 0.9 + Math.random() * 0.45 : 1);
       const lit = car.braking || car.speed < 1.5;
       for (const m of vis.brakes) m.emissiveIntensity = lit ? 3.4 : 0.55;
+      if (vis.lightbar.length >= 2) {
+        const alt = Math.sin(t * 16 + i * 1.7) > 0;
+        vis.lightbar[0]!.emissiveIntensity = alt ? 4.4 : 0.2;
+        vis.lightbar[1]!.emissiveIntensity = alt ? 0.2 : 4.4;
+      }
+    }
+    if (this.cockpit) {
+      const showCockpit = mode === "cockpit";
+      this.cockpit.visible = showCockpit;
+      if (showCockpit) {
+        this.cockpit.position.set(player.x, 0, player.z);
+        this.cockpit.rotation.set(0, player.yaw, this.playerRoll);
+        if (this.cockpitWheel) this.cockpitWheel.rotation.z = (reduceMotion ? 0 : this.steerS) * 2.6;
+      }
     }
     this.shake = reduceMotion ? 0 : this.shake * Math.exp(-5 * Math.max(dt, 0.016));
     if (this.gradePass) {
@@ -903,7 +1076,7 @@ export class RaceGraphics {
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
-    ctx.closePath();
+    if (!track.open) ctx.closePath();
     ctx.strokeStyle = "#f3efe6";
     ctx.lineWidth = 3;
     ctx.stroke();

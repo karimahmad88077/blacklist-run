@@ -8,6 +8,8 @@ export type CarVisual = {
   steer: THREE.Object3D[];
   brakes: THREE.MeshStandardMaterial[];
   flame: THREE.Object3D;
+  /** Police light bar emitters (empty for civilian cars). */
+  lightbar: THREE.MeshStandardMaterial[];
 };
 
 export type BuildCtx = {
@@ -333,6 +335,34 @@ export function buildCarVisual(ctx: BuildCtx, car: CarSim, player: boolean): Car
     if (front) steer.push(pivot);
   }
 
+  /* ---------------- police light bar ---------------- */
+  const lightbar: THREE.MeshStandardMaterial[] = [];
+  if (car.police) {
+    const barMat = keep(new THREE.MeshStandardMaterial({ color: 0x10141c, roughness: 0.45, metalness: 0.6 }));
+    add(rbox(0.98, 0.07, 0.26, 0.03), barMat, 0, 1.365, 0.18, false);
+    const redMat = keep(
+      new THREE.MeshStandardMaterial({
+        color: 0x3a0508,
+        emissive: 0xff2233,
+        emissiveIntensity: 2.5,
+        roughness: 0.3,
+      }),
+    );
+    const blueMat = keep(
+      new THREE.MeshStandardMaterial({
+        color: 0x050a3a,
+        emissive: 0x2266ff,
+        emissiveIntensity: 0.4,
+        roughness: 0.3,
+      }),
+    );
+    add(rbox(0.34, 0.12, 0.22, 0.04), redMat, -0.26, 1.43, 0.18, false);
+    add(rbox(0.34, 0.12, 0.22, 0.04), blueMat, 0.26, 1.43, 0.18, false);
+    // dark livery band along the flanks
+    for (const s of [-1, 1]) add(rbox(0.035, 0.24, 1.9, 0.015), barMat, s * 0.965, 0.62, 0.1, false);
+    lightbar.push(redMat, blueMat);
+  }
+
   /* ---------------- nitro flames ---------------- */
   const flame = new THREE.Group();
   const flameOuterMat = keep(
@@ -405,5 +435,5 @@ export function buildCarVisual(ctx: BuildCtx, car: CarSim, player: boolean): Car
     group.add(head);
   }
 
-  return { group, wheels, steer, brakes: [brakeMat], flame };
+  return { group, wheels, steer, brakes: [brakeMat], flame, lightbar };
 }

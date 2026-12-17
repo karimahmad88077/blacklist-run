@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import {
+  Camera,
   Check,
   ChevronLeft,
   Flag,
@@ -7,6 +8,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Shield,
   Trophy,
   Volume2,
   VolumeX,
@@ -15,6 +17,7 @@ import {
 import {
   BOSSES,
   CARS,
+  MISSION_KIND_LABEL,
   PARTS,
   carById,
   formatCash,
@@ -32,6 +35,7 @@ import {
 } from "./content";
 import { RaceEngine, type HudNodes } from "./engine";
 import { installProbe } from "./probe";
+import { CAMERA_LABEL, type CameraMode } from "./render";
 import { defaultSave, loadSave, writeSave, type SaveData } from "./save";
 import type { DriveInput, RaceResult } from "./sim";
 import { getTrack } from "./track";
@@ -40,11 +44,26 @@ type Screen = "home" | "list" | "boss" | "garage" | "race";
 
 type ResultView = RaceResult & {
   reward: number;
+  bounty: number;
   won: boolean;
   first: boolean;
   unlocked: boolean;
   missionName: string;
 };
+
+function playerTuned(save: SaveData) {
+  const car = carById(save.selected);
+  return tuned(car, save.mods[save.selected] ?? freshMods());
+}
+
+function missionMeta(mission: Mission): string {
+  if (mission.kind === "circuit") return `${mission.laps} lap · ${mission.rivals} rival`;
+  if (mission.kind === "sprint") return "Sprint jarak jauh · 1 lap";
+  if (mission.kind === "drag") return "Lurus · 6 gigi manual";
+  if (mission.kind === "police") return `${mission.laps} lap · ${mission.rivals} polisi`;
+  if (mission.kind === "escape") return "Sprint jauh · kabur dari polisi";
+  return `${mission.laps} lap · duel 1 lawan 1`;
+}
 
 const primary =
   "inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-amber px-5 font-display text-xl uppercase tracking-wide text-bg transition-opacity hover:opacity-90 disabled:opacity-40";
@@ -73,10 +92,16 @@ export function GameApp() {
     if (!booted.current) {
       booted.current = true;
       const up = nextUp(loaded.cleared);
-      setResult(null);
-      setPaused(false);
-      setRace({ boss: up.boss, mission: up.mission, key: Date.now() });
-      setScreen("race");
+      if (playerTuned(loaded).rating < up.boss.reqRating) {
+        // An old save (or a stock car) may not meet the boss rating gate yet.
+        setBossId(up.boss.id);
+        setScreen("boss");
+      } else {
+        setResult(null);
+        setPaused(false);
+        setRace({ boss: up.boss, mission: up.mission, key: Date.now() });
+        setScreen("race");
+      }
     }
   }, []);
 
@@ -89,6 +114,11 @@ export function GameApp() {
   }
 
   function launch(boss: Boss, mission: Mission): void {
+    if (playerTuned(save).rating < boss.reqRating) {
+      setBossId(boss.id);
+      setScreen("boss");
+      return;
+    }
     setResult(null);
     setPaused(false);
     setRace({ boss, mission, key: Date.now() });
@@ -97,6 +127,7 @@ export function GameApp() {
 
   const next = nextUp(save.cleared);
   const boss = BOSSES.find((b) => b.id === bossId) ?? BOSSES[0]!;
+  const stats = playerTuned(save);
 
   if (!ready) {
     return (
@@ -120,8 +151,10 @@ export function GameApp() {
         result={result}
         onToggleMute={() => update((s) => ({ ...s, mute: !s.mute }))}
         onFinish={(res) => {
-          const reward = purseFor(res.place, race.mission.purse);
-          const won = res.place === 1;
+          const won = res.place === 1 && !res.busted;
+          const base = res.busted ? 0 : purseFor(res.place, race.mission.purse);
+          const bounty = won && race.mission.bounty > 0 ? race.mission.bounty : 0;
+          const reward = base + bounty;
           const first = won && !save.cleared.includes(race.mission.id);
           const idx = BOSSES.findIndex((b) => b.id === race.boss.id);
           update((s) => {
@@ -136,6 +169,7 @@ export function GameApp() {
           setResult({
             ...res,
             reward,
+            bounty,
             won,
             first,
             unlocked: first && race.mission.boss && idx >= 0 && idx < BOSSES.length - 1,
@@ -167,6 +201,7 @@ export function GameApp() {
       {screen === "home" ? (
         <Home
           save={save}
+          playerRating={stats.rating}
           nextBoss={next.boss}
           nextMission={next.mission}
           onStart={() => launch(next.boss, next.mission)}
@@ -188,9 +223,11 @@ export function GameApp() {
       {screen === "boss" ? (
         <BossBoard
           save={save}
+          playerRating={stats.rating}
           boss={boss}
           onBack={() => setScreen("list")}
           onRace={(mission) => launch(boss, mission)}
+          onGarage={() => setScreen("garage")}
         />
       ) : null}
       {screen === "garage" ? (
@@ -262,6 +299,7 @@ function Cash({ cash, mute, onMute }: { cash: number; mute: boolean; onMute: () 
 
 function Home({
   save,
+  playerRating,
   nextBoss,
   nextMission,
   onStart,
@@ -270,6 +308,7 @@ function Home({
   onMute,
 }: {
   save: SaveData;
+  playerRating: number;
   nextBoss: Boss;
   nextMission: Mission;
   onStart: () => void;
@@ -278,7 +317,8 @@ function Home({
   onMute: () => void;
 }) {
   const car = carById(save.selected);
-  const track = getTrack(nextBoss.trackId);
+  const track = getTrack(nextMission.trackId);
+  const enough = playerRating >= nextBoss.reqRating;
   return (
     <div className="mx-auto grid min-h-dvh max-w-6xl lg:grid-cols-2">
       <section className="flex flex-col gap-5 px-5 py-6">
@@ -297,20 +337,43 @@ function Home({
         </div>
         <article className="rounded-xl border border-line bg-surface p-4">
           <p className="text-xs tracking-widest text-cyan">{nextBoss.title}</p>
-          <h2 className="mt-1 font-display text-3xl leading-none">{nextMission.name}</h2>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-3xl leading-none">{nextMission.name}</h2>
+            <span className="rounded border border-cyan/50 px-1.5 py-0.5 text-[10px] tracking-widest text-cyan">
+              {MISSION_KIND_LABEL[nextMission.kind]}
+            </span>
+          </div>
           <p className="mt-2 text-sm text-muted">
-            {nextBoss.name} · {track.district}
+            {nextBoss.name} · {track.name} · {track.district}
           </p>
           <p className="mt-1 text-sm text-muted">
-            Mobil: <span className="text-fg">{nextBoss.carName}</span>
+            Mobil bos: <span className="text-fg">{nextBoss.carName}</span> · rating {nextBoss.reqRating}
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            Mobilmu: <span className={enough ? "text-fg" : "text-rose-400"}>{car.name} · rating {playerRating.toFixed(1)}</span>
           </p>
           <p className="mt-2 text-sm leading-relaxed">{nextMission.blurb}</p>
-          <p className="mt-3 font-display text-amber">{formatCash(nextMission.purse)} KR jika posisi 1</p>
+          <p className="mt-3 font-display text-amber">
+            {formatCash(nextMission.purse)} KR jika posisi 1
+            {nextMission.bounty > 0 ? ` + bounty ${formatCash(nextMission.bounty)} KR` : ""}
+          </p>
+          {!enough ? (
+            <p className="mt-2 text-sm text-rose-400">
+              Rating mobil belum setara bos. Upgrade atau beli mobil di garasi (butuh {nextBoss.reqRating}).
+            </p>
+          ) : null}
         </article>
-        <button type="button" className={primary} onClick={onStart}>
-          <Play className="size-5" />
-          Start
-        </button>
+        {enough ? (
+          <button type="button" className={primary} onClick={onStart}>
+            <Play className="size-5" />
+            Start
+          </button>
+        ) : (
+          <button type="button" className={primary} onClick={onGarage}>
+            <Wrench className="size-5" />
+            Upgrade di Garasi
+          </button>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <button type="button" className={secondary} onClick={onList}>
             <Flag className="size-5" />
@@ -322,7 +385,9 @@ function Home({
           </button>
         </div>
         <p className="text-sm leading-relaxed text-muted">
-          Mobil aktif: {car.name}. Keyboard: W gas, S rem, A kiri, D kanan, Spasi nitro, Shift drift, R reset. HP: tombol di layar. Gamepad: stik belok, RT gas.
+          Mobil aktif: {car.name} (rating {playerRating.toFixed(1)}). Keyboard: W gas, S rem, A kiri, D kanan, Spasi
+          nitro, Shift drift, R reset, C ganti kamera, E/Q naik-turun gigi (drag). HP: tombol di layar. Gamepad: stik
+          belok, RT gas.
         </p>
       </section>
       <aside className="hidden flex-col justify-between gap-4 border-l border-line px-8 py-6 lg:flex">
@@ -367,7 +432,10 @@ function Blacklist({
         <ChevronLeft className="size-5" /> Kembali
       </button>
       <h1 className="font-display text-5xl leading-none">Daftar Hitam</h1>
-      <p className="text-sm text-muted">{BOSSES.length} bos. Tiga misi tiap distrik. Duel bos membuka peringkat di atasnya.</p>
+      <p className="text-sm text-muted">
+        {BOSSES.length} bos. Tiap bos punya 15–17 misi campuran: sirkuit, sprint jauh, drag gigi manual, buru polisi,
+        kabur dari polisi, lalu duel bos. Duel bos membuka peringkat di atasnya.
+      </p>
       <ul className="flex flex-col gap-3">
         {BOSSES.map((item) => {
           const open = isBossUnlocked(save.cleared, item);
@@ -387,7 +455,7 @@ function Blacklist({
                     {item.title} · {item.carName}
                   </span>
                   <span className="block text-xs text-muted">
-                    {getTrack(item.trackId).name} · {done}/3 misi
+                    {getTrack(item.trackId).name} · {done}/{item.missions.length} misi · rating {item.reqRating}
                   </span>
                 </span>
                 {open ? <ChevronLeft className="size-5 shrink-0 rotate-180" /> : <Lock className="size-5 shrink-0 text-muted" />}
@@ -402,16 +470,21 @@ function Blacklist({
 
 function BossBoard({
   save,
+  playerRating,
   boss,
   onBack,
   onRace,
+  onGarage,
 }: {
   save: SaveData;
+  playerRating: number;
   boss: Boss;
   onBack: () => void;
   onRace: (mission: Mission) => void;
+  onGarage: () => void;
 }) {
-  const track = getTrack(boss.trackId);
+  const enough = playerRating >= boss.reqRating;
+  const doneCount = boss.missions.filter((m) => save.cleared.includes(m.id)).length;
   return (
     <section className="mx-auto flex min-h-dvh max-w-3xl flex-col gap-4 px-5 py-6">
       <button type="button" className="inline-flex min-h-11 items-center gap-1 self-start text-muted" onClick={onBack}>
@@ -420,35 +493,70 @@ function BossBoard({
       <p className="text-xs tracking-widest text-cyan">{boss.title}</p>
       <h1 className="font-display text-5xl leading-none">{boss.name}</h1>
       <p className="text-sm text-muted">
-        {track.name} · {track.district}
+        {boss.missions.length} misi · {doneCount}/{boss.missions.length} selesai
       </p>
       <p className="max-w-lg text-base">{boss.quote}</p>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-surface px-4 py-3">
         <span className="size-3 rounded-full border border-line" style={{ background: boss.color }} />
         <span className="text-xs tracking-widest text-muted">MOBIL BOS</span>
         <span className="font-display text-xl leading-none">{boss.carName}</span>
+        <span className="ml-auto rounded border border-line px-2 py-1 text-xs tracking-widest text-amber">
+          RATING {boss.reqRating}
+        </span>
       </div>
+      {!enough ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-rose-400/60 bg-surface px-4 py-3">
+          <Shield className="size-5 shrink-0 text-rose-400" />
+          <p className="min-w-0 flex-1 text-sm">
+            <span className="text-rose-400">Rating mobilmu {playerRating.toFixed(1)}</span> — belum setara bos (
+            {boss.reqRating}). Upgrade atau ganti mobil dulu untuk membuka misi bos ini.
+          </p>
+          <button type="button" className={secondary} onClick={onGarage}>
+            <Wrench className="size-4" /> Garasi
+          </button>
+        </div>
+      ) : (
+        <p className="text-sm text-cyan">Rating mobilmu {playerRating.toFixed(1)} — memenuhi syarat bos.</p>
+      )}
       <ul className="flex flex-col gap-3">
         {boss.missions.map((mission, index) => {
           const open = isMissionUnlocked(save.cleared, boss, index);
           const done = save.cleared.includes(mission.id);
           const best = save.best[mission.id];
+          const ready = open && enough;
           return (
             <li key={mission.id} className="rounded-xl border border-line bg-surface p-4">
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs tracking-widest text-muted">{mission.boss ? "BOS" : `MISI ${index + 1}`}</p>
+                <div className="min-w-0">
+                  <p className="text-xs tracking-widest text-muted">
+                    {mission.boss ? "DUEL BOS" : `MISI ${index + 1}`} ·{" "}
+                    <span className={mission.bounty > 0 ? "text-cyan" : "text-amber"}>
+                      {MISSION_KIND_LABEL[mission.kind]}
+                    </span>
+                  </p>
                   <h2 className="font-display text-2xl leading-none">{mission.name}</h2>
                 </div>
-                {done ? <Check className="size-5 text-amber" /> : null}
+                {done ? <Check className="size-5 shrink-0 text-amber" /> : null}
               </div>
               <p className="mt-2 text-sm leading-relaxed text-muted">{mission.blurb}</p>
               <p className="mt-2 text-sm">
-                {mission.laps} lap · hadiah {formatCash(mission.purse)} KR
+                {missionMeta(mission)} · hadiah {formatCash(mission.purse)} KR
+                {mission.bounty > 0 ? ` + bounty ${formatCash(mission.bounty)} KR` : ""}
                 {best !== undefined ? ` · rekor ${formatTime(best)}` : ""}
               </p>
-              <button type="button" className={`${primary} mt-3 w-full`} disabled={!open} onClick={() => onRace(mission)}>
-                {open ? "Mulai Misi" : "Terkunci"}
+              <button
+                type="button"
+                className={`${primary} mt-3 w-full`}
+                disabled={!ready}
+                onClick={() => onRace(mission)}
+              >
+                {!open
+                  ? "Terkunci — selesaikan misi sebelumnya"
+                  : !enough
+                    ? `Butuh rating ${boss.reqRating}`
+                    : done
+                      ? "Ulangi Misi"
+                      : "Mulai Misi"}
               </button>
             </li>
           );
@@ -510,6 +618,9 @@ function Garage({
               <span className="mt-1 block text-xs text-muted">
                 {have ? (item.id === save.selected ? "Dipakai" : "Dimiliki") : `${formatCash(item.price)} KR`}
               </span>
+              <span className="block text-xs text-amber">
+                Rating {tuned(item, save.mods[item.id] ?? freshMods()).rating.toFixed(1)}
+              </span>
             </button>
           );
         })}
@@ -518,9 +629,10 @@ function Garage({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="font-display text-3xl leading-none">{car.name}</h2>
+            <p className="mt-1 font-display text-lg tabular text-amber">Rating {stats.rating.toFixed(1)}</p>
             <p className="mt-2 text-sm text-muted">{car.blurb}</p>
           </div>
-          <span className="size-8 rounded-full border border-line" style={{ background: paintOf(car, mods) }} />
+          <span className="size-8 shrink-0 rounded-full border border-line" style={{ background: paintOf(car, mods) }} />
         </div>
         <dl className="mt-4 grid grid-cols-2 gap-3">
           {statBars(stats).map((bar) => (
@@ -647,11 +759,16 @@ function RaceScreen({
   const bannerRef = useRef<HTMLDivElement>(null);
   const gapRef = useRef<HTMLDivElement>(null);
   const standingsRef = useRef<HTMLDivElement>(null);
+  const gearRef = useRef<HTMLSpanElement>(null);
+  const rpmRef = useRef<HTMLDivElement>(null);
+  const meterRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<RaceEngine | null>(null);
   const finishRef = useRef(onFinish);
   finishRef.current = onFinish;
+  const [camMode, setCamMode] = useState<CameraMode>("near");
   const touch = useRef<DriveInput>({ throttle: 0, brake: 0, steer: 0, nitro: false, handbrake: false });
-  const flags = useRef({ l: false, r: false, g: false, b: false, n: false, d: false });
+  const flags = useRef({ l: false, r: false, g: false, b: false, n: false, d: false, gu: false, gd: false });
+  const isDrag = mission.kind === "drag";
 
   function syncTouch(): void {
     const f = flags.current;
@@ -661,6 +778,8 @@ function RaceScreen({
       brake: f.b ? 1 : 0,
       nitro: f.n,
       handbrake: f.d,
+      shiftUp: f.gu,
+      shiftDown: f.gd,
     };
   }
 
@@ -669,7 +788,11 @@ function RaceScreen({
       onContextMenu: (e: MouseEvent) => e.preventDefault(),
       onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
         e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          /* synthetic pointers have no active capture target */
+        }
         flags.current[flag] = true;
         syncTouch();
         engineRef.current?.unlockAudio();
@@ -697,6 +820,9 @@ function RaceScreen({
       banner: bannerRef.current!,
       gap: gapRef.current!,
       standings: standingsRef.current!,
+      gear: gearRef.current!,
+      rpm: rpmRef.current!,
+      meter: meterRef.current!,
     };
     if (!canvas || !map || !hud.speed) return;
     const car = carById(save.selected);
@@ -710,6 +836,8 @@ function RaceScreen({
     }
     engine.onFinish = (res) => finishRef.current(res);
     engine.onTogglePause = () => setPaused((prev) => !prev);
+    engine.onCamera = (mode) => setCamMode(mode);
+    setCamMode(engine.getCameraMode());
     engineRef.current = engine;
     const unlock = () => engine.unlockAudio();
     window.addEventListener("pointerdown", unlock);
@@ -738,20 +866,20 @@ function RaceScreen({
       <div className="vignette pointer-events-none absolute inset-0" />
       <div className="pointer-events-none absolute inset-0 z-10 flex flex-col">
         <div className="flex items-start justify-between gap-3 p-3">
-          <div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center gap-1 rounded-lg border border-line bg-bg/80 px-3 text-sm" onClick={() => setPaused(true)}>
+          <div className="shrink-0">
+            <div className="flex gap-1.5 md:gap-2">
+              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center gap-1 rounded-lg border border-line bg-bg/80 px-2.5 text-sm md:px-3" onClick={() => setPaused(true)}>
                 <Pause className="size-4" /> Jeda
               </button>
-              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center rounded-lg border border-line bg-bg/80 px-3 text-sm" onClick={() => engineRef.current?.respawn()}>
+              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center rounded-lg border border-line bg-bg/80 px-2.5 text-sm md:px-3" onClick={() => engineRef.current?.respawn()}>
                 Reset
               </button>
-              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center rounded-lg border border-line bg-bg/80 px-3 text-sm" onClick={onExit}>
+              <button type="button" className="pointer-events-auto inline-flex min-h-11 items-center rounded-lg border border-line bg-bg/80 px-2.5 text-sm md:px-3" onClick={onExit}>
                 Menu
               </button>
             </div>
           </div>
-          <div className="text-center">
+          <div className="shrink-0 text-center">
             <div ref={placeRef} className="font-display text-3xl leading-none text-amber">
               P1
             </div>
@@ -765,8 +893,15 @@ function RaceScreen({
           <canvas ref={mapRef} width={180} height={180} className="h-16 w-16 rounded-lg border border-line md:h-36 md:w-36" />
         </div>
         <div ref={bannerRef} className="px-4 text-center font-display text-2xl tracking-wide text-amber" />
-        <div className="mt-auto px-3 pb-40 md:pb-5">
+        <div className={`mt-auto px-3 md:pb-5 ${isDrag ? "pb-[14rem]" : "pb-40"}`}>
           <div className="w-full max-w-xs rounded-lg bg-bg/75 px-3 py-2 md:max-w-sm">
+            <button
+              type="button"
+              className="pointer-events-auto mb-1 inline-flex min-h-8 items-center gap-1.5 rounded border border-line bg-bg/70 px-2 text-xs tracking-wide text-fg"
+              onClick={() => engineRef.current?.cycleCamera()}
+            >
+              <Camera className="size-3.5" /> Kamera: {CAMERA_LABEL[camMode]} <span className="text-muted">· C</span>
+            </button>
             <div ref={speedRef} className="font-display text-6xl leading-none tabular md:text-7xl">
               0
             </div>
@@ -779,42 +914,78 @@ function RaceScreen({
               <div className="h-2 overflow-hidden rounded-full bg-line">
                 <div ref={nitroRef} className="h-full w-0 bg-cyan" />
               </div>
+              <div ref={meterRef} className="mt-2 flex items-center gap-2 text-xs tracking-widest" style={{ display: "none" }}>
+                <span ref={gearRef} className="shrink-0 text-amber">
+                  GIGI 1
+                </span>
+                <div className="h-2 min-w-16 flex-1 overflow-hidden rounded-full bg-line">
+                  <div ref={rpmRef} className="h-full w-0 bg-amber" />
+                </div>
+              </div>
               <div ref={standingsRef} className="mt-2 hidden flex-col gap-0.5 font-display text-sm md:flex" />
             </div>
           </div>
         </div>
       </div>
       <div className="absolute inset-x-0 bottom-0 z-20 grid grid-cols-4 gap-2 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
-        <button type="button" className={padBtn} {...bind("l")}>
-          Kiri
-        </button>
-        <button type="button" className={padBtn} {...bind("r")}>
-          Kanan
-        </button>
-        <button type="button" className={padBtn} {...bind("b")}>
-          Rem
-        </button>
-        <button type="button" className={padBtn} {...bind("g")}>
-          Gas
-        </button>
-        <button type="button" className={`${padBtn} col-span-2`} {...bind("d")}>
-          Drift
-        </button>
-        <button type="button" className={`${padBtn} col-span-2 border-cyan text-cyan`} {...bind("n")}>
-          Nitro
-        </button>
+        {isDrag ? (
+          <>
+            <button type="button" className={`${padBtn} border-amber text-amber`} {...bind("gd")}>
+              Gigi −
+            </button>
+            <button type="button" className={`${padBtn} border-amber text-amber`} {...bind("gu")}>
+              Gigi +
+            </button>
+            <button type="button" className={padBtn} {...bind("b")}>
+              Rem
+            </button>
+            <button type="button" className={padBtn} {...bind("g")}>
+              Gas
+            </button>
+            <button type="button" className={`${padBtn} col-span-4 border-cyan text-cyan`} {...bind("n")}>
+              Nitro
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className={padBtn} {...bind("l")}>
+              Kiri
+            </button>
+            <button type="button" className={padBtn} {...bind("r")}>
+              Kanan
+            </button>
+            <button type="button" className={padBtn} {...bind("b")}>
+              Rem
+            </button>
+            <button type="button" className={padBtn} {...bind("g")}>
+              Gas
+            </button>
+            <button type="button" className={`${padBtn} col-span-2`} {...bind("d")}>
+              Drift
+            </button>
+            <button type="button" className={`${padBtn} col-span-2 border-cyan text-cyan`} {...bind("n")}>
+              Nitro
+            </button>
+          </>
+        )}
       </div>
       {paused && !result ? (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 p-5">
           <div className="w-full max-w-sm rounded-xl border border-line bg-surface p-5">
             <h2 className="font-display text-4xl">Jeda</h2>
             <p className="mt-1 text-sm text-muted">
-              {boss.name} · {boss.carName}
+              {mission.name} · {MISSION_KIND_LABEL[mission.kind]}
             </p>
-            <p className="mt-2 text-sm text-muted">A belok kiri. D belok kanan. Spasi nitro.</p>
+            <p className="mt-2 text-sm text-muted">
+              A/D belok, W gas, S rem, Spasi nitro, Shift drift, R reset. C ganti kamera.
+              {isDrag ? " Drag: E naik gigi, Q turun gigi." : ""}
+            </p>
             <div className="mt-4 flex flex-col gap-2">
               <button type="button" className={primary} onClick={() => setPaused(false)}>
                 Lanjut
+              </button>
+              <button type="button" className={secondary} onClick={() => engineRef.current?.cycleCamera()}>
+                <Camera className="size-5" /> Kamera: {CAMERA_LABEL[camMode]}
               </button>
               <button type="button" className={secondary} onClick={onToggleMute}>
                 {save.mute ? "Suara mati" : "Suara nyala"}
@@ -829,20 +1000,32 @@ function RaceScreen({
       {result ? (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 p-5">
           <div className="w-full max-w-sm rounded-xl border border-line bg-surface p-5">
-            <p className="text-xs tracking-widest text-cyan">{result.missionName}</p>
-            <h2 className="mt-1 font-display text-6xl leading-none text-amber">P{result.place}</h2>
+            <p className="text-xs tracking-widest text-cyan">
+              {result.missionName} · {MISSION_KIND_LABEL[mission.kind]}
+            </p>
+            <h2 className={`mt-1 font-display leading-none text-amber ${result.busted ? "text-5xl" : "text-6xl"}`}>
+              {result.busted ? "DITANGKAP" : `P${result.place}`}
+            </h2>
             <p className="mt-2 text-sm text-muted">
-              dari {result.total} · {formatTime(result.time)}
+              {result.busted ? "Polisi menangkapmu sebelum lolos. " : `dari ${result.total} · `}
+              {formatTime(result.time)}
             </p>
             <p className="mt-3 font-display text-2xl">+{formatCash(result.reward)} KR</p>
+            {result.bounty > 0 ? (
+              <p className="mt-1 text-sm text-cyan">Termasuk bounty polisi +{formatCash(result.bounty)} KR</p>
+            ) : null}
             <p className="mt-2 text-sm leading-relaxed">
-              {result.unlocked
-                ? "Bos jatuh. Distrik berikutnya terbuka."
-                : result.first
-                  ? "Misi selesai."
-                  : result.won
-                    ? "Menang lagi. Kredit masuk."
-                    : "Posisi 1 yang membuka misi berikut."}
+              {result.busted
+                ? "Bounty gagal. Kabur lagi dan jangan biarkan meter BUST penuh."
+                : result.unlocked
+                  ? "Bos jatuh. Peringkat berikutnya terbuka."
+                  : result.first
+                    ? result.bounty > 0
+                      ? "Misi selesai. Bounty polisi masuk."
+                      : "Misi selesai."
+                    : result.won
+                      ? "Menang lagi. Kredit masuk."
+                      : "Posisi 1 yang membuka misi berikut."}
             </p>
             <div className="mt-4 flex flex-col gap-2">
               {result.won ? (

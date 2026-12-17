@@ -29,15 +29,31 @@ export type PartDef = {
   prices: number[];
 };
 
+export type MissionKind = "circuit" | "sprint" | "drag" | "police" | "escape" | "boss";
+
 export type Mission = {
   id: string;
   name: string;
   blurb: string;
+  kind: MissionKind;
+  trackId: string;
   laps: number;
   rivals: number;
+  /** True only for the final duel that unlocks the next rank. */
   boss: boolean;
   purse: number;
+  /** Extra bounty (KR) paid on a win for police / escape missions. 0 otherwise. */
+  bounty: number;
   skill: number;
+};
+
+export const MISSION_KIND_LABEL: Record<MissionKind, string> = {
+  circuit: "SIRKUIT",
+  sprint: "SPRINT",
+  drag: "DRAG MANUAL",
+  police: "BURU POLISI",
+  escape: "KABUR POLISI",
+  boss: "DUEL BOS",
 };
 
 export type Boss = {
@@ -58,6 +74,10 @@ export type Boss = {
     turn: number;
     nitro: number;
   };
+  /** Performance rating of the boss car. */
+  rating: number;
+  /** Minimum player car rating needed to enter this boss's levels. */
+  reqRating: number;
   missions: Mission[];
 };
 
@@ -70,7 +90,12 @@ export type Tuned = {
   kit: number;
   color: string;
   name: string;
+  rating: number;
 };
+
+export function ratingOf(s: { accel: number; maxSpeed: number; grip: number; turn: number; nitro: number }): number {
+  return s.maxSpeed * 0.45 + s.accel * 0.9 + s.grip * 2.2 + s.turn * 4 + s.nitro * 8;
+}
 
 const night = (
   glow: string,
@@ -94,7 +119,7 @@ function pts(pairs: number[]): V2[] {
   return out;
 }
 
-export const TRACK_DEFS: TrackDef[] = [
+const CIRCUIT_DEFS: TrackDef[] = [
   {
     id: "harbor",
     name: "Pelabuhan Hitam",
@@ -152,6 +177,94 @@ export const TRACK_DEFS: TrackDef[] = [
     ]),
   },
 ];
+
+const THEME_OF: Record<string, Theme> = Object.fromEntries(CIRCUIT_DEFS.map((t) => [t.id, t.theme]));
+
+/** Long point-to-point sprint routes (roughly 2.5 - 3.4 km) per district. */
+const SPRINT_DEFS: TrackDef[] = [
+  {
+    id: "sprint-harbor",
+    name: "Sprint Pelabuhan",
+    district: "Rute dermaga jauh",
+    width: 15,
+    checkpoints: 10,
+    open: true,
+    theme: THEME_OF.harbor!,
+    points: pts([
+      390, 190, 390, -140, 295, -430, 50, -580, -230, -515, -395, -270, -365, 30, -190, 255, 80, 365, 375, 325,
+    ]),
+  },
+  {
+    id: "sprint-neon",
+    name: "Sprint Distrik Neon",
+    district: "Rute kota jauh",
+    width: 14,
+    checkpoints: 10,
+    open: true,
+    theme: THEME_OF.neon!,
+    points: pts([
+      -460, 435, -460, 116, -300, -189, 4, -348, 323, -246, 468, 29, 352, 319, 91, 478, -199, 435,
+    ]),
+  },
+  {
+    id: "sprint-spine",
+    name: "Sprint Tulang Baja",
+    district: "Rute industri jauh",
+    width: 16,
+    checkpoints: 12,
+    open: true,
+    theme: THEME_OF.spine!,
+    points: pts([
+      -810, -300, -650, 25, -375, 212, -38, 262, 288, 188, 550, 0, 738, -250, 650, -538, 375, -675, 75, -588, -188, -450,
+    ]),
+  },
+  {
+    id: "sprint-ridge",
+    name: "Sprint Sirkuit Bukit",
+    district: "Rute punggungan jauh",
+    width: 15,
+    checkpoints: 10,
+    open: true,
+    theme: THEME_OF.ridge!,
+    points: pts([
+      0, 624, 203, 334, 464, 131, 609, -160, 522, -464, 247, -638, -58, -580, -305, -363, -537, -479, -754, -754,
+    ]),
+  },
+  {
+    id: "sprint-throne",
+    name: "Sprint Singgasana",
+    district: "Rute raja jauh",
+    width: 17,
+    checkpoints: 12,
+    open: true,
+    theme: THEME_OF.throne!,
+    points: pts([
+      0, 826, 0, 506, -196, 218, -494, 46, -792, 104, -989, 368, -886, 656, -598, 782, -310, 678, -104, 529, 92, 350,
+    ]),
+  },
+];
+
+/** Straight drag strips, 1.0 - 1.5 km, run from z=+80 towards -z. */
+const DRAG_LENGTHS: [string, number][] = [
+  ["harbor", 1200],
+  ["neon", 1000],
+  ["spine", 1400],
+  ["ridge", 1100],
+  ["throne", 1500],
+];
+
+const DRAG_DEFS: TrackDef[] = DRAG_LENGTHS.map(([base, len]) => ({
+  id: `drag-${base}`,
+  name: `Lintas Lurus ${CIRCUIT_DEFS.find((t) => t.id === base)?.name ?? base}`,
+  district: `Drag ${(len / 1000).toFixed(1)} km`,
+  width: 15,
+  checkpoints: 4,
+  open: true,
+  theme: THEME_OF[base]!,
+  points: pts([0, 80, 0, 80 - len]),
+}));
+
+export const TRACK_DEFS: TrackDef[] = [...CIRCUIT_DEFS, ...SPRINT_DEFS, ...DRAG_DEFS];
 
 export const PAINTS = ["#e7e2d6", "#2ee6ff", "#ff9f1c", "#ff4b6e", "#7aa2ff", "#c6f54e"];
 
@@ -213,46 +326,129 @@ export const PARTS: PartDef[] = [
   { id: "chassis", name: "Sasis", blurb: "Stabil, aero, sayap", max: 2, prices: [2200, 5600] },
 ];
 
-function missions(
-  prefix: string,
-  names: [string, string, string],
-  blurbs: [string, string, string],
-  purses: [number, number, number],
-  skills: [number, number, number],
-  bossName: string,
-): Mission[] {
-  return [
-    {
-      id: `${prefix}-1`,
-      name: names[0],
-      blurb: blurbs[0],
-      laps: 1,
-      rivals: 3,
-      boss: false,
-      purse: purses[0],
-      skill: skills[0],
-    },
-    {
-      id: `${prefix}-2`,
-      name: names[1],
-      blurb: blurbs[1],
-      laps: 2,
-      rivals: 4,
-      boss: false,
-      purse: purses[1],
-      skill: skills[1],
-    },
-    {
-      id: `${prefix}-b`,
-      name: names[2] || `Duel ${bossName}`,
-      blurb: blurbs[2],
-      laps: 2,
-      rivals: 1,
-      boss: true,
-      purse: purses[2],
-      skill: skills[2],
-    },
+/** Number of missions for a boss: 15, 16 or 17 depending on rank. */
+export function missionCountFor(rank: number): number {
+  return 15 + ((rank + 1) % 3);
+}
+
+type RegularKind = Exclude<MissionKind, "boss">;
+
+const REGULAR_KINDS: RegularKind[] = ["circuit", "sprint", "drag", "police", "escape"];
+
+/** Mix of mission types: every boss gets all five kinds, 15-17 missions total. */
+function kindPlan(regular: number): RegularKind[] {
+  const plan: RegularKind[] = [];
+  const cycles = Math.floor(regular / 5);
+  for (let c = 0; c < cycles; c++) plan.push(...REGULAR_KINDS);
+  const extra: RegularKind[][] = [
+    [],
+    ["sprint"],
+    ["sprint", "circuit"],
+    ["sprint", "circuit", "drag"],
+    ["sprint", "circuit", "drag", "police"],
   ];
+  plan.push(...(extra[regular % 5] ?? []));
+  return plan.slice(0, regular);
+}
+
+const KIND_NAMES: Record<RegularKind, string[]> = {
+  circuit: ["Sirkuit Malam", "Dua Lap Panas", "Putaran Distrik", "Sirkuit Penuh"],
+  sprint: ["Sprint Jauh", "Lintas Distrik", "Sprint Baja", "Lari Panjang"],
+  drag: ["Drag Gigi Manual", "Lintas Lurus", "Adu Start", "Drag Malam"],
+  police: ["Buru Polisi", "Hadapi Patroli", "Kepung Polisi", "Perang Polisi"],
+  escape: ["Kabur dari Polisi", "Kejaran Panas", "Lolos dari Polisi", "Pelarian Malam"],
+};
+
+function round10(n: number): number {
+  return Math.max(10, Math.round(n / 10) * 10);
+}
+
+function missions(seed: BossSeed, rating: number): Mission[] {
+  const count = missionCountFor(seed.rank);
+  const regular = count - 1;
+  const plan = kindPlan(regular);
+  const baseSkill = 0.5 + (15 - seed.rank) * 0.032;
+  const unit = 320 + (15 - seed.rank) * 70;
+  const out: Mission[] = [];
+  const seen: Record<string, number> = {};
+
+  plan.forEach((kind, index) => {
+    const n = (seen[kind] = (seen[kind] ?? 0) + 1);
+    const t = regular <= 1 ? 0 : index / (regular - 1);
+    const mu = 0.85 + 0.3 * t;
+    const tag = t < 0.34 ? "Awal" : t < 0.67 ? "Tengah" : "Akhir";
+    let name = KIND_NAMES[kind][(n - 1) % 4]!;
+    if (n > 4) name = `${name} ${n}`;
+    let laps = 1;
+    let rivals = 3;
+    let trackId = seed.trackId;
+    let kindMul = 1.2;
+    let blurb = "";
+    let bounty = 0;
+    const skill = Math.min(1.12, baseSkill + 0.12 * t + (kind === "drag" ? 0.015 : kind === "escape" ? -0.02 : 0));
+
+    if (kind === "circuit") {
+      laps = n === 1 ? 1 : 2;
+      rivals = n === 1 ? 3 : 4;
+      kindMul = 1.2;
+      blurb = `${laps} lap di ${seed.trackId === "harbor" ? "Pelabuhan Hitam" : seed.trackId === "neon" ? "Distrik Neon" : seed.trackId === "spine" ? "Tulang Baja" : seed.trackId === "ridge" ? "Sirkuit Bukit" : "Singgasana"}. Finis posisi 1 untuk hadiah penuh.`;
+    } else if (kind === "sprint") {
+      laps = 1;
+      rivals = 3;
+      trackId = `sprint-${seed.trackId}`;
+      kindMul = 1.5;
+      blurb = `Rute sprint jarak jauh (${tag}). Salip semua rival dan finis pertama.`;
+    } else if (kind === "drag") {
+      laps = 1;
+      rivals = 1;
+      trackId = `drag-${seed.trackId}`;
+      kindMul = 1.0;
+      blurb = `Drag lurus 6 gigi manual. Naik gigi (E / Gigi +) saat RPM tinggi, turun gigi (Q / Gigi −) bila drop. Jangan sampai limiter.`;
+    } else if (kind === "police") {
+      laps = n === 1 ? 1 : 2;
+      rivals = n === 1 ? 2 : 3;
+      kindMul = 1.35;
+      bounty = round10(unit * 0.9 * mu);
+      blurb = `Balapan melawan ${rivals} mobil polisi. Kalahkan mereka di garis finis untuk dapat bounty ${formatCash(bounty)} KR.`;
+    } else {
+      laps = 1;
+      rivals = 3;
+      trackId = `sprint-${seed.trackId}`;
+      kindMul = 1.5;
+      bounty = round10(unit * 1.15 * mu);
+      blurb = `Kabur dari ${rivals} mobil polisi di rute sprint jauh. Jangan biarkan meter BUST penuh; finis pertama untuk bounty ${formatCash(bounty)} KR.`;
+    }
+
+    out.push({
+      id: `${seed.id}-${index + 1}`,
+      name,
+      blurb,
+      kind,
+      trackId,
+      laps,
+      rivals,
+      boss: false,
+      purse: round10(unit * kindMul * mu),
+      bounty,
+      skill,
+    });
+  });
+
+  const bossPurse = round10(unit * 2.6 * 1.1);
+  out.push({
+    id: `${seed.id}-b`,
+    name: `Duel ${seed.name}`,
+    blurb: `Duel langsung melawan ${seed.name} (${seed.carName}, rating ${Math.round(rating)}). Syarat mobil: rating minimal ${Math.round(rating)}. Hanya posisi 1 yang membuka peringkat berikutnya.`,
+    kind: "boss",
+    trackId: seed.trackId,
+    laps: 2,
+    rivals: 1,
+    boss: true,
+    purse: bossPurse,
+    bounty: 0,
+    skill: Math.min(1.14, baseSkill + 0.14),
+  });
+  return out;
 }
 
 type BossSeed = {
@@ -577,26 +773,32 @@ const BOSS_SEEDS: BossSeed[] = [
   },
 ];
 
-export const BOSSES: Boss[] = BOSS_SEEDS.map((seed) => ({
-  id: seed.id,
-  name: seed.name,
-  rank: seed.rank,
-  title: `Peringkat ${String(seed.rank).padStart(2, "0")}`,
-  quote: seed.quote,
-  trackId: seed.trackId,
-  color: seed.color,
-  accent: seed.accent,
-  carName: seed.carName,
-  kit: seed.kit,
-  car: {
+export const BOSSES: Boss[] = BOSS_SEEDS.map((seed) => {
+  const car = {
     accel: seed.car[0],
     maxSpeed: seed.car[1],
     grip: seed.car[2],
     turn: seed.car[3],
     nitro: seed.car[4],
-  },
-  missions: missions(seed.id, seed.names, seed.blurbs, seed.purses, seed.skills, seed.name),
-}));
+  };
+  const rating = ratingOf(car);
+  return {
+    id: seed.id,
+    name: seed.name,
+    rank: seed.rank,
+    title: `Peringkat ${String(seed.rank).padStart(2, "0")}`,
+    quote: seed.quote,
+    trackId: seed.trackId,
+    color: seed.color,
+    accent: seed.accent,
+    carName: seed.carName,
+    kit: seed.kit,
+    car,
+    rating,
+    reqRating: Math.round(rating),
+    missions: missions(seed, rating),
+  };
+});
 
 export function freshMods(): Mods {
   return { engine: 0, tires: 0, nitro: 0, chassis: 0, paint: -1 };
@@ -620,15 +822,21 @@ export function tuned(car: CarDef, mods: Mods): Tuned {
   const t = mods.tires;
   const n = mods.nitro;
   const c = mods.chassis;
+  const accel = car.accel * (1 + e * 0.11);
+  const maxSpeed = car.maxSpeed * (1 + e * 0.06) * (1 + c * 0.025);
+  const grip = car.grip * (1 + t * 0.16);
+  const turn = car.turn * (1 + t * 0.07) * (1 + c * 0.05);
+  const nitroPower = car.nitro * (1 + n * 0.25);
   return {
-    accel: car.accel * (1 + e * 0.11),
-    maxSpeed: car.maxSpeed * (1 + e * 0.06) * (1 + c * 0.025),
-    grip: car.grip * (1 + t * 0.16),
-    turn: car.turn * (1 + t * 0.07) * (1 + c * 0.05),
-    nitroPower: car.nitro * (1 + n * 0.25),
+    accel,
+    maxSpeed,
+    grip,
+    turn,
+    nitroPower,
     kit: c,
     color: paintOf(car, mods),
     name: car.name,
+    rating: ratingOf({ accel, maxSpeed, grip, turn, nitro: nitroPower }),
   };
 }
 

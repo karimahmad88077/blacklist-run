@@ -1,4 +1,4 @@
-import { bossById, type Boss, type Mission, type Tuned } from "./content";
+import { bossById, type Boss, type Mission, type MissionKind, type Tuned } from "./content";
 import { project, sample, wrapDelta, yawFromTangent, type Track } from "./track";
 
 export type DriveInput = {
@@ -7,12 +7,17 @@ export type DriveInput = {
   steer: number;
   nitro: boolean;
   handbrake: boolean;
+  /** Manual gearbox (drag): momentary up-shift request. */
+  shiftUp?: boolean;
+  /** Manual gearbox (drag): momentary down-shift request. */
+  shiftDown?: boolean;
 };
 
 export type CarSim = {
   name: string;
   isPlayer: boolean;
   isBoss: boolean;
+  police: boolean;
   color: string;
   accent?: string;
   kit: number;
@@ -42,6 +47,11 @@ export type CarSim = {
   turn: number;
   nitroPower: number;
   skill: number;
+  /** Manual gearbox active for this car (drag missions). */
+  manual: boolean;
+  gear: number;
+  rpm: number;
+  shiftTimer: number;
 };
 
 export type Standing = {
@@ -55,14 +65,26 @@ export type RaceResult = {
   place: number;
   total: number;
   time: number;
+  /** Escape mission ended with the player busted by police. */
+  busted?: boolean;
 };
 
 const RIVALS = ["DEX", "MIKA", "RYO", "NIA", "COLT", "VEGA", "SORA", "HANK", "LUMEN", "IVO", "JAX", "NOIR"];
 
 const ZERO: DriveInput = { throttle: 0, brake: 0, steer: 0, nitro: false, handbrake: false };
 
+/** Top-speed fraction of each gear 1..6 for the manual drag gearbox. */
+const GEAR_FRAC = [0.19, 0.33, 0.48, 0.63, 0.8, 1.0];
+export const GEAR_COUNT = GEAR_FRAC.length;
+
 function clamp(v: number, a: number, b: number): number {
   return Math.max(a, Math.min(b, v));
+}
+
+function torqueAt(rpm: number): number {
+  if (rpm < 0.85) return 0.55 + (rpm / 0.85) * 0.6;
+  if (rpm < 0.97) return 1.15 - ((rpm - 0.85) / 0.12) * 0.25;
+  return 0.9 - clamp((rpm - 0.97) / 0.05, 0, 1) * 0.45;
 }
 
 function hash(str: string): number {
@@ -83,13 +105,35 @@ function progress(car: CarSim, total: number): number {
   return car.lap * total + car.s;
 }
 
+type CarSpec = {
+  name: string;
+  isPlayer: boolean;
+  isBoss: boolean;
+  police?: boolean;
+  color: string;
+  accent?: string;
+  kit: number;
+  lane: number;
+  accel: number;
+  maxSpeed: number;
+  grip: number;
+  turn: number;
+  nitroPower: number;
+  skill: number;
+};
+
 export class RaceSim {
   readonly track: Track;
   readonly laps: number;
   readonly bossRace: boolean;
+  readonly kind: MissionKind;
+  readonly manualGear: boolean;
+  readonly escape: boolean;
   cars: CarSim[] = [];
   time = 0;
   phase: "run" | "finish" | "done" = "run";
+  /** Escape missions: 0..1, reaches 1 when surrounded by police -> busted. */
+  bust = 0;
   private finishHold = 0;
   private result: RaceResult | null = null;
   private delivered = false;
@@ -99,6 +143,9 @@ export class RaceSim {
     this.track = track;
     this.laps = mission.laps;
     this.bossRace = mission.boss;
+    this.kind = mission.kind;
+    this.manualGear = mission.kind === "drag";
+    this.escape = mission.kind === "escape";
     const rand = mulberry(hash(mission.id));
     const cars: CarSim[] = [];
     const player = this.makeCar({
@@ -136,6 +183,77 @@ export class RaceSim {
         }),
       );
       cars.push(player);
+    } else if (mission.kind === "drag") {
+      const skill = mission.skill;
+      cars.push(
+        this.makeCar({
+          name: "RIVAL DRAG",
+          isPlayer: false,
+          isBoss: false,
+          color: ["#7aa2ff", "#c6f54e", "#ff9f1c", "#ff4b6e"][Math.floor(rand() * 4)] ?? "#7aa2ff",
+          accent: "#14161b",
+          kit: 2,
+          lane: 2.7,
+          accel: playerStats.accel * 0.98,
+          maxSpeed: playerStats.maxSpeed * 0.99,
+          grip: 5.2,
+          turn: 1.5,
+          nitroPower: 1.0,
+          skill,
+        }),
+      );
+      cars.push(player);
+      player.lane = -2.7;
+    } else if (mission.kind === "police") {
+      const half = Math.ceil(mission.rivals / 2);
+      for (let i = 0; i < mission.rivals; i++) {
+        const skill = mission.skill * (0.94 + rand() * 0.08);
+        const pace = 0.9 + skill * 0.1;
+        cars.push(
+          this.makeCar({
+            name: `POLISI ${i + 1}`,
+            isPlayer: false,
+            isBoss: false,
+            police: true,
+            color: "#e9edf3",
+            accent: "#131a24",
+            kit: 1,
+            lane: ((i % 3) - 1) * 2.1,
+            accel: playerStats.accel * pace * 0.96,
+            maxSpeed: playerStats.maxSpeed * (0.93 + pace * 0.07),
+            grip: 5.4,
+            turn: 1.8,
+            nitroPower: 1.05,
+            skill,
+          }),
+        );
+        if (i + 1 === half) cars.push(player);
+      }
+      if (!cars.includes(player)) cars.push(player);
+    } else if (mission.kind === "escape") {
+      cars.push(player);
+      for (let i = 0; i < mission.rivals; i++) {
+        const skill = mission.skill * (0.95 + rand() * 0.08);
+        const pace = 0.93 + skill * 0.09;
+        cars.push(
+          this.makeCar({
+            name: `POLISI ${i + 1}`,
+            isPlayer: false,
+            isBoss: false,
+            police: true,
+            color: "#e9edf3",
+            accent: "#131a24",
+            kit: 1,
+            lane: i % 2 === 0 ? -2.2 : 2.2,
+            accel: playerStats.accel * pace * 0.95,
+            maxSpeed: playerStats.maxSpeed * (0.88 + pace * 0.035),
+            grip: 5.4,
+            turn: 1.8,
+            nitroPower: 1.08,
+            skill,
+          }),
+        );
+      }
     } else {
       const half = Math.ceil(mission.rivals / 2);
       for (let i = 0; i < mission.rivals; i++) {
@@ -162,19 +280,47 @@ export class RaceSim {
       if (!cars.includes(player)) cars.push(player);
     }
 
+    this.cars = cars;
+    this.player = player;
+    this.grid(cars);
+  }
+
+  private grid(cars: CarSim[]): void {
+    if (this.kind === "drag") {
+      for (const car of cars) {
+        this.place(car, 10, car.lane);
+        car.speed = 0;
+        car.rpm = 0.2;
+      }
+      return;
+    }
+    if (this.kind === "escape") {
+      this.place(this.player, 26, 0);
+      this.player.speed = 26;
+      let s = 15;
+      let k = 0;
+      for (const car of cars) {
+        if (car.isPlayer) continue;
+        this.place(car, Math.max(4, s), car.lane);
+        car.speed = 24;
+        s -= 7;
+        k++;
+        if (k > 6) break;
+      }
+      return;
+    }
     const count = cars.length;
     let s = 22 + (count - 1) * 11;
     for (const car of cars) {
-      this.place(car, s, car.lane * 0.15);
+      this.place(car, s, this.kind === "police" ? car.lane : car.lane * 0.15);
       s -= 11;
     }
-    this.cars = cars;
-    this.player = player;
   }
 
-  private makeCar(p: Omit<CarSim, "x" | "z" | "yaw" | "speed" | "lat" | "nitro" | "boost" | "seg" | "s" | "prevS" | "lap" | "nextCp" | "finished" | "finishTime" | "place" | "stuck" | "wrong" | "steer" | "braking">): CarSim {
+  private makeCar(p: CarSpec): CarSim {
     return {
       ...p,
+      police: Boolean(p.police),
       x: 0,
       z: 0,
       yaw: 0,
@@ -194,6 +340,10 @@ export class RaceSim {
       wrong: false,
       steer: 0,
       braking: false,
+      manual: this.manualGear,
+      gear: 1,
+      rpm: 0.2,
+      shiftTimer: 0,
     };
   }
 
@@ -202,9 +352,11 @@ export class RaceSim {
     car.x = sm.x + sm.rx * lat;
     car.z = sm.z + sm.rz * lat;
     car.yaw = yawFromTangent(sm.tx, sm.tz);
-    car.s = s;
-    car.prevS = s;
+    car.s = sm.s;
+    car.prevS = sm.s;
     car.speed = 22;
+    car.lap = 0;
+    car.finished = false;
     const pr = project(this.track, car.x, car.z, 0, -1);
     car.seg = pr.seg;
     this.syncCp(car);
@@ -220,6 +372,10 @@ export class RaceSim {
       }
     }
     car.nextCp = next;
+  }
+
+  private stepDelta(prev: number, next: number): number {
+    return this.track.open ? next - prev : wrapDelta(prev, next, this.track.total);
   }
 
   standings(): Standing[] {
@@ -248,7 +404,8 @@ export class RaceSim {
     const cps = this.track.checkpoints;
     const prev = (car.nextCp - 1 + cps.length) % cps.length;
     let s = cps[prev]! + 10;
-    if (s >= this.track.total) s -= this.track.total;
+    if (this.track.open) s = Math.min(s, this.track.total - 6);
+    else if (s >= this.track.total) s -= this.track.total;
     const sm = sample(this.track, s);
     car.x = sm.x;
     car.z = sm.z;
@@ -278,9 +435,36 @@ export class RaceSim {
       }
     }
     this.separate();
+    if (this.escape && this.phase === "run") this.updateBust(dt);
     if (this.phase === "finish") {
       this.finishHold -= dt;
       if (this.finishHold <= 0) this.phase = "done";
+    }
+  }
+
+  private updateBust(dt: number): void {
+    const p = this.player;
+    let pressure = 0;
+    for (const c of this.cars) {
+      if (!c.police) continue;
+      const d = Math.hypot(c.x - p.x, c.z - p.z);
+      if (d < 7) pressure += (1 - d / 7) * (p.speed < 8 ? 1.5 : 1);
+    }
+    const gain = pressure > 0 ? 0.075 * pressure + (p.speed < 6 ? 0.05 : 0) : 0;
+    this.bust = clamp(this.bust + (gain > 0 ? gain : -0.15) * dt, 0, 1);
+    if (this.bust >= 1) this.bustPlayer();
+  }
+
+  private bustPlayer(): void {
+    const p = this.player;
+    p.finished = true;
+    p.finishTime = this.time;
+    p.place = this.cars.length;
+    p.speed *= 0.3;
+    if (this.phase === "run") {
+      this.phase = "finish";
+      this.finishHold = 0.7;
+      this.result = { place: this.cars.length, total: this.cars.length, time: this.time, busted: true };
     }
   }
 
@@ -295,6 +479,33 @@ export class RaceSim {
     car.yaw += steer * car.turn * speedFactor * reverse * dt;
     if (input.handbrake && spd > 10) car.yaw += steer * 0.85 * speedFactor * dt;
 
+    let driveMult = 1;
+    let gearCap = car.maxSpeed * 1.2;
+    if (car.manual) {
+      if (car.shiftTimer > 0) car.shiftTimer = Math.max(0, car.shiftTimer - dt);
+      if (car.shiftTimer <= 0) {
+        if (input.shiftUp && car.gear < GEAR_COUNT) {
+          car.gear += 1;
+          car.shiftTimer = 0.16;
+        } else if (input.shiftDown && car.gear > 1) {
+          car.gear -= 1;
+          car.shiftTimer = 0.12;
+        }
+      }
+      const gMax = car.maxSpeed * GEAR_FRAC[car.gear - 1]!;
+      gearCap = gMax * 1.02;
+      const raw = spd / Math.max(1, gMax);
+      const launch =
+        car.gear === 1 ? 0.34 + 0.58 * clamp(input.throttle, 0, 1) * (1 - clamp(spd / (gMax * 1.1), 0, 1)) : 0;
+      const targetRpm = clamp(Math.max(raw, launch), 0.08, 1.06);
+      car.rpm += (targetRpm - car.rpm) * Math.min(1, dt * 14);
+      driveMult = car.shiftTimer > 0 ? 0.1 : torqueAt(car.rpm);
+    } else {
+      const frac = clamp(spd / Math.max(1, car.maxSpeed), 0, 1);
+      car.gear = frac < 0.16 ? 1 : frac < 0.32 ? 2 : frac < 0.48 ? 3 : frac < 0.64 ? 4 : frac < 0.82 ? 5 : 6;
+      car.rpm = clamp(frac / GEAR_FRAC[car.gear - 1]!, 0.1, 1);
+    }
+
     const boosting = input.nitro && car.nitro > 0.02 && car.speed > 8;
     if (boosting) {
       car.boost = 0.12;
@@ -304,8 +515,9 @@ export class RaceSim {
       car.boost = Math.max(0, car.boost - dt);
     }
     const boost = car.boost > 0;
-    const max = car.maxSpeed * (boost ? 1 + 0.1 * car.nitroPower : 1);
-    const drive = input.throttle * car.accel * (boost ? 1.28 : 1) - input.brake * car.accel * 1.45;
+    const top = car.maxSpeed * (boost ? 1 + 0.1 * car.nitroPower : 1);
+    const max = car.manual ? Math.min(top, gearCap) : top;
+    const drive = input.throttle * car.accel * driveMult * (boost ? 1.28 : 1) - input.brake * car.accel * 1.45;
     const coast = input.throttle > 0.05 ? 1 : 2.15;
     const drag = (car.accel / car.maxSpeed) * coast;
     car.speed += (drive - car.speed * drag) * dt;
@@ -336,26 +548,41 @@ export class RaceSim {
       car.lat *= 0.45;
     }
     const along = fx * pr.tx + fz * pr.tz;
-    car.wrong = car.isPlayer && along < -0.4 && car.speed > 7;
+    car.wrong = car.isPlayer && along < -0.4 && car.speed > 7 && !this.track.open;
 
-    const dsTry = wrapDelta(car.s, pr.s, this.track.total);
+    const dsTry = this.stepDelta(car.s, pr.s);
     if (Math.abs(dsTry) < 30) car.s = pr.s;
-    else car.s = (car.s + car.speed * dt + this.track.total * 8) % this.track.total;
+    else {
+      const nextS = car.s + car.speed * dt;
+      car.s = this.track.open ? clamp(nextS, 0, this.track.total) : (nextS + this.track.total * 8) % this.track.total;
+    }
     car.seg = pr.seg;
     this.checkpoints(car);
     car.stuck = car.speed < 4 ? car.stuck + dt : 0;
     if (!car.isPlayer && car.stuck > 2.2) this.respawn(car);
+    if (car.isPlayer && car.stuck > 4.5 && this.track.open) this.respawn(car);
   }
 
   private checkpoints(car: CarSim): void {
     const total = this.track.total;
-    const ds = wrapDelta(car.prevS, car.s, total);
+    const ds = this.stepDelta(car.prevS, car.s);
     const prev = car.prevS;
     car.prevS = car.s;
     if (car.finished || ds <= 0.02) return;
     const cps = this.track.checkpoints;
     const target = cps[car.nextCp]!;
     let t = target;
+    if (this.track.open) {
+      if (t >= prev - 0.0001 && t <= prev + ds + 0.05) {
+        const idx = car.nextCp;
+        car.nextCp = (car.nextCp + 1) % cps.length;
+        if (idx === cps.length - 1) {
+          car.lap += 1;
+          if (car.lap >= this.laps) this.finish(car);
+        }
+      }
+      return;
+    }
     while (t <= prev) t += total;
     while (t > prev + total) t -= total;
     if (t <= prev + ds + 0.05) {
@@ -423,20 +650,24 @@ export class RaceSim {
     const localRight = tx * rx + tz * rz;
     let steer = clamp(-localRight / 7.5, -1, 1);
 
-    const near = sample(track, car.s + 12);
-    const far = sample(track, car.s + 34);
+    const near = sample(track, Math.min(track.total, car.s + 12));
+    const far = sample(track, Math.min(track.total, car.s + 34));
     const dot = clamp(near.tx * far.tx + near.tz * far.tz, -1, 1);
-    const sharp = clamp((1 - dot) * 3.2, 0, 1);
+    const sharp = this.kind === "drag" ? 0 : clamp((1 - dot) * 3.2, 0, 1);
     const playerProg = progress(this.player, track.total);
     const mine = progress(car, track.total);
     const gap = playerProg - mine;
-    let rubber = 1 + clamp(gap / 280, -0.12, 0.07);
-    if (car.isBoss) rubber = 1 + (rubber - 1) * 0.4;
+    let rubber: number;
+    if (car.police) rubber = 1 + clamp(gap / 200, -0.06, 0.085);
+    else if (car.isBoss) rubber = 1 + clamp(gap / 280, -0.12, 0.07) * 0.565;
+    else rubber = 1 + clamp(gap / 280, -0.12, 0.07);
     const target = car.maxSpeed * (1 - sharp * 0.58) * rubber * (0.94 + car.skill * 0.06);
     const throttle = car.speed < target ? 1 : 0.2;
     const brake = car.speed > target + 5 ? 1 : 0;
     const nitro = sharp < 0.12 && car.nitro > 0.45 && car.speed > car.maxSpeed * 0.62 && gap > -30;
-    return { throttle, brake, steer, nitro, handbrake: false };
+    const shiftUp = car.manual && car.rpm > 0.93 && car.gear < GEAR_COUNT && car.shiftTimer <= 0;
+    const shiftDown = car.manual && car.rpm < 0.34 && car.gear > 1 && car.shiftTimer <= 0;
+    return { throttle, brake, steer, nitro, handbrake: false, shiftUp, shiftDown };
   }
 }
 
