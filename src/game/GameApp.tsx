@@ -35,7 +35,7 @@ import {
 } from "./content";
 import { RaceEngine, type HudNodes } from "./engine";
 import { installProbe } from "./probe";
-import { CAMERA_LABEL, type CameraMode } from "./render";
+import { CAMERA_LABEL, type CameraMode, type GraphicsQuality } from "./render";
 import { defaultSave, loadSave, writeSave, type SaveData } from "./save";
 import type { DriveInput, RaceResult } from "./sim";
 import { getTrack } from "./track";
@@ -766,6 +766,7 @@ function RaceScreen({
   const finishRef = useRef(onFinish);
   finishRef.current = onFinish;
   const [camMode, setCamMode] = useState<CameraMode>("near");
+  const [graphics, setGraphics] = useState<GraphicsQuality>("high");
   const touch = useRef<DriveInput>({ throttle: 0, brake: 0, steer: 0, nitro: false, handbrake: false });
   const flags = useRef({ l: false, r: false, g: false, b: false, n: false, d: false, gu: false, gd: false });
   const isDrag = mission.kind === "drag";
@@ -838,6 +839,7 @@ function RaceScreen({
     engine.onTogglePause = () => setPaused((prev) => !prev);
     engine.onCamera = (mode) => setCamMode(mode);
     setCamMode(engine.getCameraMode());
+    setGraphics(engine.getGraphicsQuality());
     engineRef.current = engine;
     const unlock = () => engine.unlockAudio();
     window.addEventListener("pointerdown", unlock);
@@ -981,6 +983,22 @@ function RaceScreen({
               {isDrag ? " Drag: E naik gigi, Q turun gigi." : ""}
             </p>
             <div className="mt-4 flex flex-col gap-2">
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-line px-3 py-2 text-sm">
+                Grafis
+                <select
+                  aria-label="Kualitas grafis"
+                  className="min-h-10 max-w-[70%] rounded border border-line bg-surface-2 px-2 text-fg"
+                  value={graphics}
+                  onChange={(event) => {
+                    const quality = event.target.value as GraphicsQuality;
+                    engineRef.current?.setGraphicsQuality(quality);
+                    setGraphics(quality);
+                  }}
+                >
+                  <option value="high">High — adaptif</option>
+                  <option value="ultra">Ultra HD — hingga 4K</option>
+                </select>
+              </label>
               <button type="button" className={primary} onClick={() => setPaused(false)}>
                 Lanjut
               </button>

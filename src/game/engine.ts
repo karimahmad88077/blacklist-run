@@ -1,7 +1,7 @@
 import { EngineAudio } from "./audio";
 import { formatCash, formatTime, type Boss, type Mission, type Tuned } from "./content";
 import { qaKeySet, qaSteerValue, telemetry } from "./probe";
-import { RaceGraphics, type CameraMode } from "./render";
+import { RaceGraphics, type CameraMode, type GraphicsQuality } from "./render";
 import { GEAR_COUNT, RaceSim, type DriveInput, type RaceResult } from "./sim";
 import { getTrack } from "./track";
 
@@ -135,6 +135,14 @@ export class RaceEngine {
 
   getCameraMode(): CameraMode {
     return this.view.getCameraMode();
+  }
+
+  getGraphicsQuality(): GraphicsQuality {
+    return this.view.getGraphicsQuality();
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.view.setGraphicsQuality(quality);
   }
 
   respawn(): void {

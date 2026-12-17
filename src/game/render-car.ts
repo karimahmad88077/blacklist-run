@@ -19,6 +19,129 @@ export type BuildCtx = {
   rbox: (w: number, h: number, d: number, r?: number) => THREE.BufferGeometry;
 };
 
+/** Reuse the Blender-exported hero car while keeping the simulation's wheel and brake hooks. */
+export function buildBlenderCarVisual(
+  ctx: BuildCtx,
+  car: CarSim,
+  player: boolean,
+  template: THREE.Group,
+): CarVisual | null {
+  const group = template.clone(true);
+  group.name = `car-${car.name}`;
+  const materials = new Map<THREE.Material, THREE.Material>();
+  const brakes: THREE.MeshStandardMaterial[] = [];
+  const cloneMaterial = (source: THREE.Material): THREE.Material => {
+    const existing = materials.get(source);
+    if (existing) return existing;
+    const cloned = ctx.keep(source.clone());
+    if (cloned.name === "CarPaint" && "color" in cloned) {
+      const paint = cloned as THREE.MeshPhysicalMaterial;
+      paint.color.set(car.color);
+      paint.metalness = 0.7;
+      paint.roughness = 0.2;
+      paint.clearcoat = 1;
+      paint.clearcoatRoughness = 0.08;
+      paint.envMapIntensity = 1.55;
+    }
+    if (cloned.name === "BrakeLamp" && "emissiveIntensity" in cloned) {
+      brakes.push(cloned as THREE.MeshStandardMaterial);
+    }
+    materials.set(source, cloned);
+    return cloned;
+  };
+  group.traverse((object: THREE.Object3D) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    object.castShadow = player || car.isBoss;
+    object.receiveShadow = true;
+    if (Array.isArray(object.material)) object.material = object.material.map(cloneMaterial);
+    else object.material = cloneMaterial(object.material);
+  });
+
+  const wheels: THREE.Object3D[] = [];
+  const steer: THREE.Object3D[] = [];
+  for (const label of ["FL", "FR", "RL", "RR"]) {
+    const pivot = group.getObjectByName(`wheel_${label}`);
+    const spin = group.getObjectByName(`wheelSpin_${label}`);
+    if (!pivot || !spin) return null;
+    wheels.push(spin);
+    if (label === "FL" || label === "FR") steer.push(pivot);
+  }
+
+  const lightbar: THREE.MeshStandardMaterial[] = [];
+  if (car.police) {
+    const barMat = ctx.keep(new THREE.MeshStandardMaterial({ color: 0x11171d, roughness: 0.35, metalness: 0.72 }));
+    const addBar = (geometry: THREE.BufferGeometry, material: THREE.Material, x: number): void => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, 1.54, 0.12);
+      mesh.castShadow = true;
+      group.add(mesh);
+    };
+    addBar(ctx.rbox(0.94, 0.055, 0.2, 0.025), barMat, 0);
+    const red = ctx.keep(new THREE.MeshStandardMaterial({ color: 0x4b080c, emissive: 0xff1724, emissiveIntensity: 2.4, roughness: 0.24 }));
+    const blue = ctx.keep(new THREE.MeshStandardMaterial({ color: 0x07113f, emissive: 0x2266ff, emissiveIntensity: 0.25, roughness: 0.24 }));
+    addBar(ctx.rbox(0.35, 0.11, 0.17, 0.035), red, -0.26);
+    addBar(ctx.rbox(0.35, 0.11, 0.17, 0.035), blue, 0.26);
+    lightbar.push(red, blue);
+  }
+
+  const flame = new THREE.Group();
+  const outerMat = ctx.keep(new THREE.MeshBasicMaterial({
+    color: 0x4fc8ff, transparent: true, opacity: 0.58,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  }));
+  const innerMat = ctx.keep(new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, opacity: 0.82,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  }));
+  const outerGeo = ctx.keep(new THREE.ConeGeometry(0.105, 0.78, 10, 1, true));
+  outerGeo.rotateX(Math.PI / 2);
+  outerGeo.translate(0, 0, 0.39);
+  const innerGeo = ctx.keep(new THREE.ConeGeometry(0.058, 0.5, 8, 1, true));
+  innerGeo.rotateX(Math.PI / 2);
+  innerGeo.translate(0, 0, 0.25);
+  for (const side of [-1, 1]) {
+    const outer = new THREE.Mesh(outerGeo, outerMat);
+    const inner = new THREE.Mesh(innerGeo, innerMat);
+    outer.position.set(side * 0.46, 0.39, 2.26);
+    inner.position.copy(outer.position);
+    flame.add(outer, inner);
+  }
+  flame.visible = false;
+  group.add(flame);
+
+  const glowColor = car.isBoss ? "#ff2d55" : player ? "#2ee6ff" : "#ffb347";
+  const underglow = new THREE.Mesh(
+    ctx.keep(new THREE.PlaneGeometry(3.4, 5.8)),
+    ctx.keep(new THREE.MeshBasicMaterial({
+      map: ctx.glowTex,
+      color: new THREE.Color(glowColor),
+      transparent: true,
+      opacity: player ? 0.16 : car.isBoss ? 0.18 : 0.08,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })),
+  );
+  underglow.rotation.x = -Math.PI / 2;
+  underglow.position.y = 0.045;
+  group.add(underglow);
+
+  const shadow = new THREE.Mesh(
+    ctx.keep(new THREE.PlaneGeometry(2.7, 5.2)),
+    ctx.keep(new THREE.MeshBasicMaterial({ map: ctx.blobTex, transparent: true, depthWrite: false, opacity: 0.82 })),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.04;
+  group.add(shadow);
+
+  if (player) {
+    const headlight = new THREE.PointLight(0xd9eaff, 6, 24, 2);
+    headlight.position.set(0, 0.78, -2.2);
+    group.add(headlight);
+  }
+
+  return { group, wheels, steer, brakes, flame, lightbar };
+}
+
 /**
  * Procedural HD sports car: smooth extruded body with clearcoat paint, glass
  * canopy, fender arches, detailed 5-spoke wheels with brake discs & calipers,

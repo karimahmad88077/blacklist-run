@@ -50,12 +50,36 @@ declare module "three" {
   export const PCFShadowMap: any;
   export const HalfFloatType: any;
   export const AdditiveBlending: any;
+  export const DynamicDrawUsage: any;
+  export const StaticDrawUsage: any;
 }
 
 declare module "three/addons/geometries/RoundedBoxGeometry.js" {
   export class RoundedBoxGeometry {
     constructor(width?: number, height?: number, depth?: number, segments?: number, radius?: number);
     [key: string]: any;
+  }
+}
+
+declare module "three/addons/loaders/GLTFLoader.js" {
+  export class GLTFLoader {
+    load(
+      url: string,
+      onLoad: (asset: { scene: import("three").Group }) => void,
+      onProgress?: (event: ProgressEvent) => void,
+      onError?: (error: unknown) => void,
+    ): void;
+  }
+}
+
+declare module "three/addons/loaders/HDRLoader.js" {
+  export class HDRLoader {
+    load(
+      url: string,
+      onLoad: (texture: import("three").CanvasTexture) => void,
+      onProgress?: (event: ProgressEvent) => void,
+      onError?: (error: unknown) => void,
+    ): void;
   }
 }
 
@@ -72,6 +96,13 @@ declare module "three/addons/environments/RoomEnvironment.js" {
 
 declare module "three/addons/postprocessing/EffectComposer.js" {
   export class EffectComposer {
+    constructor(...args: any[]);
+    [key: string]: any;
+  }
+}
+
+declare module "three/addons/postprocessing/GTAOPass.js" {
+  export class GTAOPass {
     constructor(...args: any[]);
     [key: string]: any;
   }

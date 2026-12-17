@@ -5,10 +5,14 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
 import type { CarSim, RaceSim } from "./sim";
 import { project, sample, type Theme, type Track } from "./track";
-import { buildCarVisual, type CarVisual } from "./render-car";
+import { buildBlenderCarVisual, buildCarVisual, type CarVisual } from "./render-car";
 import { buildCity } from "./render-city";
+import { WeatherFX } from "./render-weather";
 import {
   blobTexture,
   checkerTexture,
@@ -16,6 +20,8 @@ import {
   groundTexture,
   mulberry,
   roadTexture,
+  roadNormalTexture,
+  roadRoughnessTexture,
   sidewalkTexture,
   signTexture,
 } from "./render-util";
@@ -122,30 +128,24 @@ const SKY_FRAG = `
 
     vec3 sunDir = normalize(vec3(0.55, 0.17, -0.42));
     float sd = max(dot(dir, sunDir), 0.0);
-    float halo = pow(sd, 48.0) * 0.6 + pow(sd, 7.0) * 0.18;
+    float halo = pow(sd, 18.0) * 0.12 + pow(sd, 5.0) * 0.045;
     col += sunColor * halo;
-    float disc = smoothstep(0.9993, 0.99975, sd);
-    col = mix(col, sunColor * 1.9, disc);
 
     if (h > 0.0) {
       vec2 uv = dir.xz / (h + 0.2) * 1.1;
       uv += vec2(time * 0.012, time * 0.004);
       float n = fbm(uv * 1.25);
       float n2 = fbm(uv * 1.25 + vec2(4.2, 1.7) - vec2(time * 0.006, 0.0));
-      float cloud = smoothstep(0.44, 0.8, n * 0.72 + n2 * 0.42);
-      float fade = smoothstep(0.015, 0.22, h) * (1.0 - smoothstep(0.6, 0.98, h) * 0.5);
-      vec3 lit = mix(vec3(0.96, 0.82, 0.7), vec3(1.0, 0.95, 0.88), pow(sd, 3.0));
-      vec3 shade = mix(vec3(0.44, 0.45, 0.56), vec3(0.82, 0.62, 0.56), pow(sd, 2.0) * 0.8);
-      vec3 cc = mix(shade, lit, smoothstep(0.3, 0.82, n2));
-      col = mix(col, cc, cloud * fade * 0.8);
-    }
-
-    if (h > 0.3) {
-      vec2 sp = dir.xz / max(h, 0.001) * 74.0;
-      float s = hash(floor(sp));
-      float tw = 0.6 + 0.4 * sin(time * 2.0 + s * 40.0);
-      float star = step(0.9965, s) * smoothstep(0.3, 0.75, h) * tw;
-      col += vec3(0.86, 0.92, 1.0) * star * 0.8;
+      float cloudField = n * 0.62 + n2 * 0.55;
+      float cloud = smoothstep(0.37, 0.68, cloudField);
+      float cloudDetail = smoothstep(0.27, 0.72, n2);
+      float fade = smoothstep(0.015, 0.19, h) * (1.0 - smoothstep(0.64, 0.98, h) * 0.42);
+      vec3 lit = mix(vec3(0.6, 0.67, 0.71), vec3(0.76, 0.78, 0.76), pow(sd, 2.0));
+      vec3 shade = mix(vec3(0.27, 0.33, 0.39), vec3(0.42, 0.48, 0.51), pow(sd, 1.5) * 0.5);
+      vec3 cc = mix(shade, lit, cloudDetail);
+      float lowCloud = smoothstep(0.31, 0.61, fbm(uv * 2.2 + vec2(2.4, 7.1)));
+      col = mix(col, cc, cloud * fade * 0.91);
+      col = mix(col, vec3(0.36, 0.43, 0.48), lowCloud * fade * 0.2);
     }
 
     gl_FragColor = vec4(col, 1.0);
@@ -167,6 +167,7 @@ function wrapAngle(a: number): number {
 }
 
 export type CameraMode = "near" | "far" | "cockpit";
+export type GraphicsQuality = "high" | "ultra";
 export const CAMERA_MODES: CameraMode[] = ["near", "far", "cockpit"];
 /** Remembered across races so the chosen view sticks. */
 let preferredCamera: CameraMode = "near";
@@ -183,8 +184,16 @@ export class RaceGraphics {
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
   private gradePass: ShaderPass | null = null;
+  private ao: GTAOPass | null = null;
+  private quality: GraphicsQuality = "high";
   private bins: { dispose: () => void }[] = [];
   private visuals: CarVisual[] = [];
+  private activeCars: CarSim[] = [];
+  private blenderCar: THREE.Group | null = null;
+  private carAssetRequested = false;
+  private environmentAssetRequested = false;
+  private environmentTarget: THREE.WebGLRenderTarget | null = null;
+  private destroyed = false;
   private gates: THREE.MeshStandardMaterial[] = [];
   private sky: THREE.Mesh | null = null;
   private skyMat: THREE.ShaderMaterial | null = null;
@@ -213,6 +222,11 @@ export class RaceGraphics {
   private cockpit: THREE.Group | null = null;
   private cockpitWheel: THREE.Object3D | null = null;
   private playerRoll = 0;
+  private weather: WeatherFX | null = null;
+  private treeLeaves: THREE.InstancedMesh | null = null;
+  private treeCanopies: { index: number; x: number; y: number; z: number; yaw: number; sx: number; sy: number; sz: number; phase: number }[] = [];
+  private weatherCenter = new THREE.Vector3();
+  private treeDummy = new THREE.Object3D();
   onCameraChange: ((mode: CameraMode) => void) | null = null;
 
   constructor(
@@ -220,6 +234,9 @@ export class RaceGraphics {
     private map: HTMLCanvasElement,
   ) {
     this.coarse = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 800;
+    try {
+      this.quality = localStorage.getItem("blacklist-graphics") === "ultra" ? "ultra" : "high";
+    } catch { /* graphics preferences are optional */ }
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -228,7 +245,7 @@ export class RaceGraphics {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 0.99;
     this.renderer.setClearColor(0x0a0d14, 1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -246,6 +263,16 @@ export class RaceGraphics {
 
   getCameraMode(): CameraMode {
     return this.camMode;
+  }
+
+  getGraphicsQuality(): GraphicsQuality {
+    return this.quality;
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
+    try { localStorage.setItem("blacklist-graphics", quality); } catch { /* optional persistence */ }
+    this.resize();
   }
 
   setCameraMode(mode: CameraMode): void {
@@ -271,14 +298,16 @@ export class RaceGraphics {
   }
 
   private addSky(theme: Theme): void {
-    const glow = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color("#fff0d8"), 0.5);
+    const cloudyTop = new THREE.Color(theme.skyTop).lerp(new THREE.Color("#77858d"), 0.7);
+    const cloudyHorizon = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color("#c1c5c4"), 0.62);
+    const glow = cloudyHorizon.clone().lerp(new THREE.Color("#e2e2dc"), 0.38);
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
       uniforms: {
-        top: { value: new THREE.Color(theme.skyTop) },
-        horizon: { value: new THREE.Color(theme.skyHorizon) },
+        top: { value: cloudyTop },
+        horizon: { value: cloudyHorizon },
         glow: { value: glow },
         sunColor: { value: new THREE.Color("#fff1d6") },
         time: { value: 0 },
@@ -310,34 +339,61 @@ export class RaceGraphics {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const target = pmrem.fromScene(envScene, 0.03);
     this.scene.environment = target.texture;
-    this.bins.push(target.texture);
+    this.keep(target);
     pmrem.dispose();
     domeGeo.dispose();
     groundGeo.dispose();
     groundMat.dispose();
   }
 
+  /** Photographed overcast sky adds broad, natural highlights to clearcoat and glass. */
+  private loadHDREnvironment(): void {
+    if (this.environmentTarget) {
+      this.scene.environment = this.environmentTarget.texture;
+      return;
+    }
+    if (this.environmentAssetRequested) return;
+    this.environmentAssetRequested = true;
+    new HDRLoader().load(`${import.meta.env.BASE_URL}models/overcast-sky-1k.hdr`, (texture) => {
+      if (this.destroyed) {
+        texture.dispose();
+        return;
+      }
+      const generator = new THREE.PMREMGenerator(this.renderer);
+      const target: THREE.WebGLRenderTarget = generator.fromEquirectangular(texture);
+      this.environmentTarget = target;
+      this.scene.environment = target.texture;
+      this.scene.environmentIntensity = 0.55;
+      texture.dispose();
+      generator.dispose();
+    }, undefined, () => {
+      this.environmentAssetRequested = false;
+    });
+  }
+
   mount(track: Track, cars: CarSim[]): void {
     this.track = track;
     this.clearWorld();
+    this.activeCars = cars;
     const theme = track.theme;
 
-    const horizon = new THREE.Color(theme.skyHorizon);
-    const fogCol = horizon.clone().lerp(new THREE.Color(theme.fog), 0.42);
-    this.scene.fog = new THREE.Fog(fogCol, 65, this.coarse ? 280 : 500);
+    const horizon = new THREE.Color(theme.skyHorizon).lerp(new THREE.Color("#b9c2c5"), 0.58);
+    const fogCol = horizon.clone().lerp(new THREE.Color("#707d84"), 0.4);
+    this.scene.fog = new THREE.Fog(fogCol, this.coarse ? 42 : 54, this.coarse ? 240 : 390);
     this.renderer.setClearColor(fogCol, 1);
 
     this.addSky(theme);
     this.installEnvironment(theme);
+    this.loadHDREnvironment();
 
     const hemi = new THREE.HemisphereLight(
-      new THREE.Color(theme.skyTop).lerp(new THREE.Color("#ffffff"), 0.35),
-      new THREE.Color("#6b5a48"),
-      0.8,
+      new THREE.Color("#d0d9dc"),
+      new THREE.Color("#515b60"),
+      1.12,
     );
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffe2bc, 2.45);
+    const sun = new THREE.DirectionalLight(0xe3e8e7, 1.36);
     sun.castShadow = true;
     const sm = this.coarse ? 1024 : 2048;
     sun.shadow.mapSize.set(sm, sm);
@@ -356,10 +412,10 @@ export class RaceGraphics {
     this.scene.add(sun.target);
     this.sun = sun;
 
-    const fill = new THREE.DirectionalLight(0x8fb4e8, 0.55);
+    const fill = new THREE.DirectionalLight(0xaec4d1, 0.78);
     fill.position.set(-40, 32, 60);
     this.scene.add(fill);
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.1));
+    this.scene.add(new THREE.AmbientLight(0xbac8cf, 0.3));
 
     this.addGround();
     this.addRoad(track);
@@ -374,7 +430,9 @@ export class RaceGraphics {
 
     this.visuals = cars.map((car) => this.buildCar(car, car.isPlayer));
     for (const v of this.visuals) this.scene.add(v.group);
+    this.loadBlenderCar();
     this.addCockpit(cars);
+    this.weather = new WeatherFX(this.scene, track, this.coarse);
     this.bounds = boundsOf(track);
     this.camReady = false;
     this.resize();
@@ -460,6 +518,8 @@ export class RaceGraphics {
   }
 
   private clearWorld(): void {
+    this.weather?.dispose();
+    this.weather = null;
     for (const v of this.visuals) this.scene.remove(v.group);
     this.visuals = [];
     this.cockpit = null;
@@ -468,6 +528,8 @@ export class RaceGraphics {
     this.sky = null;
     this.skyMat = null;
     this.sun = null;
+    this.treeLeaves = null;
+    this.treeCanopies = [];
     for (const child of [...this.scene.children]) this.scene.remove(child);
   }
 
@@ -516,15 +578,22 @@ export class RaceGraphics {
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeVertexNormals();
-    const mat = this.keep(
-      new THREE.MeshStandardMaterial({
-        map: this.keep(roadTexture()),
-        roughness: 0.8,
-        metalness: 0.05,
-        envMapIntensity: 0.4,
-        side: THREE.DoubleSide,
-      }),
-    );
+    const map = this.keep(roadTexture());
+    const normalMap = this.keep(roadNormalTexture());
+    const roughnessMap = this.keep(roadRoughnessTexture());
+    const mat = this.keep(new THREE.MeshPhysicalMaterial({
+      map,
+      normalMap,
+      normalScale: new THREE.Vector2(0.12, 0.12),
+      roughnessMap,
+      color: 0xffffff,
+      roughness: 0.58,
+      metalness: 0.08,
+      clearcoat: 0.58,
+      clearcoatRoughness: 0.24,
+      envMapIntensity: 0.9,
+      side: THREE.DoubleSide,
+    }));
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     this.scene.add(mesh);
@@ -540,9 +609,9 @@ export class RaceGraphics {
       new THREE.MeshStandardMaterial({
         map: tex,
         color: base,
-        roughness: 0.92,
-        metalness: 0.02,
-        envMapIntensity: 0.25,
+        roughness: 0.58,
+        metalness: 0.08,
+        envMapIntensity: 0.62,
         side: THREE.DoubleSide,
       }),
     );
@@ -609,7 +678,7 @@ export class RaceGraphics {
 
   private addTrees(track: Track): void {
     const trunkGeo = this.keep(new THREE.CylinderGeometry(0.11, 0.19, 3.1, 8));
-    const leafGeo = this.keep(new THREE.IcosahedronGeometry(1.25, 2));
+    const leafGeo = this.keep(new THREE.SphereGeometry(1.25, 18, 14));
     const trunkMat = this.keep(new THREE.MeshStandardMaterial({ color: 0x5b4632, roughness: 0.92 }));
     const leafMat = this.keep(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }));
     const treeCount = Math.min(this.coarse ? 46 : 86, Math.ceil(track.total / 15));
@@ -621,6 +690,7 @@ export class RaceGraphics {
     const color = new THREE.Color();
     const rand = mulberry(77 + track.points.length);
     const greens = [0x3f7a3c, 0x356b36, 0x4c8a43, 0x2f5f33, 0x5a8f3f];
+    const canopies: typeof this.treeCanopies = [];
     let n = 0;
     for (let s = 10; s < track.total && n < treeCount; s += 15) {
       const sm = sample(track, s);
@@ -640,16 +710,24 @@ export class RaceGraphics {
         const oz = k === 0 ? 0 : (k === 1 ? 0.3 : -0.25) * sc;
         const oy = k === 0 ? 3.65 : 3.2;
         const ls = k === 0 ? 1.1 : 0.78;
-        dummy.position.set(bx + ox, oy * sc, bz + oz);
-        dummy.rotation.set(0, rand() * 6.28, 0);
+        const lx = bx + ox;
+        const ly = oy * sc;
+        const lz = bz + oz;
+        const yaw = rand() * 6.28;
+        const sx = ls * (0.78 + rand() * 0.38) * sc;
+        const sy = ls * (0.8 + rand() * 0.45) * sc;
+        const sz = ls * (0.78 + rand() * 0.38) * sc;
+        dummy.position.set(lx, ly, lz);
+        dummy.rotation.set(0, yaw, 0);
         dummy.scale.set(
-          ls * (0.78 + rand() * 0.38) * sc,
-          ls * (0.8 + rand() * 0.45) * sc,
-          ls * (0.78 + rand() * 0.38) * sc,
+          sx,
+          sy,
+          sz,
         );
         dummy.updateMatrix();
         const idx = n * 3 + k;
         leaves.setMatrixAt(idx, dummy.matrix);
+        canopies.push({ index: idx, x: lx, y: ly, z: lz, yaw, sx, sy, sz, phase: rand() * Math.PI * 2 });
         color.set(g).multiplyScalar(0.82 + (k === 0 ? 0.24 : 0.05));
         leaves.setColorAt(idx, color);
       }
@@ -662,6 +740,27 @@ export class RaceGraphics {
     if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
     this.scene.add(trunks);
     this.scene.add(leaves);
+    this.treeLeaves = leaves;
+    this.treeCanopies = canopies;
+  }
+
+  /** Wind flexes the canopy continuously; rain gusts vary through the route. */
+  private swayTrees(time: number): void {
+    const mesh = this.treeLeaves;
+    if (!mesh) return;
+    for (const canopy of this.treeCanopies) {
+      const gust = Math.sin(time * 0.72 + canopy.phase) * 0.055 + Math.sin(time * 1.31 + canopy.phase * 0.6) * 0.022;
+      this.treeDummy.position.set(
+        canopy.x + gust * canopy.sx * 1.5,
+        canopy.y,
+        canopy.z + Math.cos(time * 0.58 + canopy.phase) * 0.045 * canopy.sz,
+      );
+      this.treeDummy.rotation.set(gust * 0.42, canopy.yaw + gust * 0.12, gust * 0.72);
+      this.treeDummy.scale.set(canopy.sx, canopy.sy, canopy.sz);
+      this.treeDummy.updateMatrix();
+      mesh.setMatrixAt(canopy.index, this.treeDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
   }
 
   private addCity(track: Track): void {
@@ -839,18 +938,73 @@ export class RaceGraphics {
 
   private buildCar(car: CarSim, player: boolean): CarVisual {
     const keep = <T,>(res: T): T => this.keep(res);
-    return buildCarVisual(
-      { keep, blobTex: this.blobTex, glowTex: this.glowTex, rbox: (w, h, d, r) => this.rbox(w, h, d, r) },
-      car,
-      player,
+    const ctx = { keep, blobTex: this.blobTex, glowTex: this.glowTex, rbox: (w: number, h: number, d: number, r?: number) => this.rbox(w, h, d, r) };
+    return (this.blenderCar && buildBlenderCarVisual(ctx, car, player, this.blenderCar)) ?? buildCarVisual(ctx, car, player);
+  }
+
+  /** Load Blender's glTF at runtime; the procedural Three.js car remains visible until it arrives. */
+  private loadBlenderCar(): void {
+    if (this.blenderCar) {
+      this.replaceCarsWithBlenderModel();
+      return;
+    }
+    if (this.carAssetRequested) return;
+    this.carAssetRequested = true;
+    const url = `${import.meta.env.BASE_URL}models/blacklist-coupe.glb`;
+    new GLTFLoader().load(
+      url,
+      (asset) => {
+        if (this.destroyed) {
+          this.disposeObjectResources(asset.scene);
+          return;
+        }
+        this.blenderCar = asset.scene;
+        this.replaceCarsWithBlenderModel();
+      },
+      undefined,
+      () => {
+        // Keep the procedural renderer if the optional authored model cannot load.
+        this.carAssetRequested = false;
+      },
     );
+  }
+
+  private replaceCarsWithBlenderModel(): void {
+    if (!this.blenderCar || this.activeCars.length === 0 || !this.track) return;
+    const previous = this.visuals;
+    this.visuals = this.activeCars.map((car, index) => {
+      const old = previous[index];
+      if (old) this.scene.remove(old.group);
+      const visual = this.buildCar(car, car.isPlayer);
+      this.scene.add(visual.group);
+      return visual;
+    });
+  }
+
+  private disposeObjectResources(root: THREE.Object3D): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    root.traverse((object: THREE.Object3D) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      geometries.add(object.geometry);
+      if (Array.isArray(object.material)) object.material.forEach((material) => materials.add(material));
+      else materials.add(object.material);
+    });
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
   }
 
   resize(): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     if (w < 2 || h < 2) return;
-    const pr = Math.min(window.devicePixelRatio || 1, this.coarse ? 1.25 : 2);
+    const ultra = this.quality === "ultra";
+    // Ultra supersamples small displays and reaches a 3840×2160 buffer on a
+    // 1920×1080 screen, capped by an explicit 4K pixel budget and GPU limits.
+    const requested = ultra ? Math.max(2, window.devicePixelRatio || 1) : Math.max(this.coarse ? 1 : 1.25, window.devicePixelRatio || 1);
+    const pixels = ultra ? 3840 * 2160 : this.coarse ? 1440 * 1440 : 2560 * 1440;
+    const gpuLimit = this.renderer.capabilities.maxTextureSize;
+    const pr = Math.min(requested, Math.sqrt(pixels / (w * h)), gpuLimit / Math.max(w, h), ultra ? 3 : this.coarse ? 1.45 : 2);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -862,6 +1016,14 @@ export class RaceGraphics {
       });
       const composer = new EffectComposer(this.renderer, target);
       composer.addPass(new RenderPass(this.scene, this.camera));
+      if (!this.coarse) {
+        const ao = new GTAOPass(this.scene, this.camera, w, h);
+        ao.blendIntensity = 0.38;
+        ao.updateGtaoMaterial({ radius: 0.65, distanceExponent: 1.2, thickness: 0.45, scale: 1, samples: 8 });
+        ao.updatePdMaterial({ radius: 4, rings: 2, samples: 8 });
+        composer.addPass(ao);
+        this.ao = ao;
+      }
       const bloom = new UnrealBloomPass(
         new THREE.Vector2(w, h),
         this.coarse ? 0.15 : 0.19,
@@ -876,7 +1038,11 @@ export class RaceGraphics {
       this.bloom = bloom;
       this.gradePass = grade;
     }
+    // EffectComposer caches its own pixel ratio; keep it synced when quality
+    // changes so postprocessing never quietly reduces the output resolution.
+    this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
+    this.ao?.setSize(Math.floor(w * Math.min(pr, 1)), Math.floor(h * Math.min(pr, 1)));
   }
 
   frame(dt: number, sim: RaceSim, reduceMotion: boolean): void {
@@ -894,6 +1060,9 @@ export class RaceGraphics {
     const boost = player.boost > 0 && !reduceMotion;
     const t = performance.now() * 0.001;
     const mode = this.camMode;
+    this.weatherCenter.set(player.x, 0, player.z);
+    this.weather?.update(dt, t, this.weatherCenter, sim.cars);
+    this.swayTrees(t);
     // Most Wanted style chase cam: the horizon stays level, the camera swings
     // after the car on a damped rail (no lag along the road), pulls back and
     // widens its FOV with speed, and leads the look point gently into a turn.
@@ -927,9 +1096,9 @@ export class RaceGraphics {
       this.camFov += (fovTarget - this.camFov) * damp(5.0, dt);
     } else {
       const far = mode === "far";
-      const baseDist = far ? 9.4 : 5.9;
-      const baseHeight = far ? 3.2 : 2.05;
-      const baseFov = far ? 58 : 64;
+      const baseDist = far ? 9.4 : 4.55;
+      const baseHeight = far ? 3.2 : 1.78;
+      const baseFov = far ? 58 : 63;
       const gainDist = far ? 2.4 : 1.9;
       const fovGain = far ? 0.15 : 0.21;
       if (first) {
@@ -1039,7 +1208,7 @@ export class RaceGraphics {
     this.shake = reduceMotion ? 0 : this.shake * Math.exp(-5 * Math.max(dt, 0.016));
     if (this.gradePass) {
       const pull = Math.max(0, Math.abs(player.speed) - 26);
-      this.gradePass.uniforms["amount"].value = reduceMotion ? 0 : Math.min(0.018, pull * 0.0007);
+      this.gradePass.uniforms["amount"].value = reduceMotion ? 0 : Math.min(0.009, pull * 0.00028);
       this.gradePass.uniforms["time"].value = reduceMotion ? 0 : t;
     }
     if (this.bloom) this.bloom.strength = (this.coarse ? 0.15 : 0.19) + (player.boost > 0 ? 0.08 : 0);
@@ -1092,10 +1261,18 @@ export class RaceGraphics {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    this.weather?.dispose();
+    this.weather = null;
+    for (const pass of this.composer?.passes ?? []) pass.dispose?.();
     this.composer?.dispose();
     this.renderer.dispose();
     for (const res of this.bins) res.dispose();
     this.bins = [];
+    if (this.blenderCar) this.disposeObjectResources(this.blenderCar);
+    this.blenderCar = null;
+    this.environmentTarget?.dispose();
+    this.environmentTarget = null;
     this.scene.clear();
   }
 }

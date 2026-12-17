@@ -23,6 +23,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 export const APP_ENV_REL_PATH = ".grok/app-env.json";
@@ -111,7 +112,14 @@ function main(argv) {
     process.exit(2);
   }
   const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
-  const child = spawn(command, args, { stdio: "inherit", env });
+  // Windows cannot spawn npm's .cmd shim directly with shell:false. Launch
+  // Vite's JS entry through Node so all platforms retain the same env wrapper.
+  const isVite = command === "vite";
+  const require = createRequire(import.meta.url);
+  const executable = isVite ? process.execPath : command;
+  const viteEntry = join(dirname(require.resolve("vite/package.json")), "bin", "vite.js");
+  const childArgs = isVite ? [viteEntry, ...args] : args;
+  const child = spawn(executable, childArgs, { stdio: "inherit", env });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => child.kill(signal));

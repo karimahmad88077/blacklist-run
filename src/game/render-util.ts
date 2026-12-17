@@ -431,28 +431,28 @@ export function storefrontSet(theme: Theme, seed: number): { map: THREE.CanvasTe
 }
 
 export function roadTexture(): THREE.CanvasTexture {
-  const W = 512;
-  const H = 1024;
+  const W = 1024;
+  const H = 2048;
   const c = mkCanvas(W, H);
   const g = ctx2d(c);
   const rand = mulberry(1337);
-  g.fillStyle = "#2a3039";
+  g.fillStyle = "#252a2d";
   g.fillRect(0, 0, W, H);
   // blotches
   for (let i = 0; i < 90; i++) {
     const x = rand() * W;
     const y = rand() * H;
-    const r = 18 + rand() * 70;
+    const r = 30 + rand() * 126;
     const grd = g.createRadialGradient(x, y, 0, x, y, r);
     const dark = rand() > 0.45;
-    grd.addColorStop(0, dark ? "rgba(10,12,16,0.16)" : "rgba(190,198,208,0.07)");
+    grd.addColorStop(0, dark ? "rgba(7,10,12,0.19)" : "rgba(182,192,198,0.08)");
     grd.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = grd;
     g.fillRect(x - r, y - r, r * 2, r * 2);
   }
   const img = g.getImageData(0, 0, W, H);
   for (let i = 0; i < img.data.length; i += 4) {
-    const n = (rand() - 0.5) * 18;
+    const n = (rand() - 0.5) * 24;
     img.data[i] = Math.max(0, Math.min(255, img.data[i]! + n));
     img.data[i + 1] = Math.max(0, Math.min(255, img.data[i + 1]! + n));
     img.data[i + 2] = Math.max(0, Math.min(255, img.data[i + 2]! + n));
@@ -460,43 +460,114 @@ export function roadTexture(): THREE.CanvasTexture {
   g.putImageData(img, 0, 0);
   // tyre wear bands
   for (const cx of [W * 0.22, W * 0.78]) {
-    const grd = g.createLinearGradient(cx - 58, 0, cx + 58, 0);
+    const grd = g.createLinearGradient(cx - 100, 0, cx + 100, 0);
     grd.addColorStop(0, "rgba(0,0,0,0)");
-    grd.addColorStop(0.5, "rgba(0,0,0,0.2)");
+    grd.addColorStop(0.5, "rgba(0,0,0,0.27)");
     grd.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = grd;
-    g.fillRect(cx - 58, 0, 116, H);
+    g.fillRect(cx - 100, 0, 200, H);
   }
   // cracks
   g.strokeStyle = "rgba(8,10,14,0.35)";
-  g.lineWidth = 1.4;
-  for (let i = 0; i < 7; i++) {
+  g.lineWidth = 1.8;
+  for (let i = 0; i < 13; i++) {
     let x = rand() * W;
     let y = rand() * H;
     g.beginPath();
     g.moveTo(x, y);
     for (let k = 0; k < 8; k++) {
-      x += (rand() - 0.5) * 40;
-      y += 14 + rand() * 26;
+      x += (rand() - 0.5) * 64;
+      y += 20 + rand() * 42;
       g.lineTo(x, y);
     }
     g.stroke();
   }
   // lane dashes
-  g.fillStyle = "rgba(242,242,238,0.92)";
-  for (let y = 0; y < H; y += 128) {
-    g.fillRect(118, y + 8, 10, 64);
-    g.fillRect(384, y + 8, 10, 64);
+  g.fillStyle = "rgba(226,229,226,0.8)";
+  for (let y = 0; y < H; y += 256) {
+    g.fillRect(236, y + 16, 12, 112);
+    g.fillRect(768, y + 16, 12, 112);
   }
   // double yellow centre line
-  g.fillStyle = "rgba(224,176,32,0.95)";
-  g.fillRect(246, 0, 7, H);
-  g.fillRect(259, 0, 7, H);
+  g.fillStyle = "rgba(208,166,56,0.88)";
+  g.fillRect(492, 0, 8, H);
+  g.fillRect(518, 0, 8, H);
   // edge lines
-  g.fillStyle = "rgba(240,240,236,0.78)";
-  g.fillRect(14, 0, 7, H);
-  g.fillRect(W - 21, 0, 7, H);
+  g.fillStyle = "rgba(226,230,226,0.72)";
+  g.fillRect(20, 0, 8, H);
+  g.fillRect(W - 28, 0, 8, H);
   return canvasTex(c, { repeat: true });
+}
+
+/** Fine aggregate normal detail keeps wet asphalt highlights from reading as plastic. */
+export function roadNormalTexture(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 1024;
+  const c = mkCanvas(W, H);
+  const g = ctx2d(c);
+  const rand = mulberry(84191);
+  const height = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const broad = Math.sin(x * 0.047 + Math.sin(y * 0.013) * 1.9) * 0.12
+        + Math.sin(y * 0.031 + Math.sin(x * 0.019) * 2.2) * 0.1;
+      height[y * W + x] = 0.5 + broad + (rand() - 0.5) * 0.15;
+    }
+  }
+  const image = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    const above = ((y + H - 1) % H) * W;
+    const below = ((y + 1) % H) * W;
+    for (let x = 0; x < W; x++) {
+      const left = (x + W - 1) % W;
+      const right = (x + 1) % W;
+      const dx = (height[y * W + left]! - height[y * W + right]!) * 2.3;
+      const dy = (height[above + x]! - height[below + x]!) * 2.3;
+      const i = (y * W + x) * 4;
+      image.data[i] = clamp(Math.round(128 + dx * 255), 0, 255);
+      image.data[i + 1] = clamp(Math.round(128 + dy * 255), 0, 255);
+      image.data[i + 2] = 255;
+      image.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(image, 0, 0);
+  return canvasTex(c, { repeat: true, linear: true });
+}
+
+/** Linear roughness variation gives puddled areas a sharper reflection than dry aggregate. */
+export function roadRoughnessTexture(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 1024;
+  const c = mkCanvas(W, H);
+  const g = ctx2d(c);
+  const rand = mulberry(22871);
+  const image = g.createImageData(W, H);
+  for (let i = 0; i < image.data.length; i += 4) {
+    const value = clamp(Math.round((0.68 + (rand() - 0.5) * 0.16) * 255), 150, 220);
+    image.data[i] = value;
+    image.data[i + 1] = value;
+    image.data[i + 2] = value;
+    image.data[i + 3] = 255;
+  }
+  g.putImageData(image, 0, 0);
+  for (let i = 0; i < 36; i++) {
+    const x = rand() * W;
+    const y = rand() * H;
+    const rx = 10 + rand() * 40;
+    const ry = 20 + rand() * 110;
+    const radius = Math.max(rx, ry);
+    g.save();
+    g.translate(x, y);
+    g.scale(rx / radius, ry / radius);
+    const gradient = g.createRadialGradient(0, 0, 1, 0, 0, radius);
+    gradient.addColorStop(0, "rgba(0,0,0,0.54)");
+    gradient.addColorStop(0.52, "rgba(0,0,0,0.22)");
+    gradient.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = gradient;
+    g.fillRect(-radius, -radius, radius * 2, radius * 2);
+    g.restore();
+  }
+  return canvasTex(c, { repeat: true, linear: true });
 }
 
 export function sidewalkTexture(): THREE.CanvasTexture {
