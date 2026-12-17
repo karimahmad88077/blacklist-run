@@ -301,6 +301,9 @@ function Home({
           <p className="mt-2 text-sm text-muted">
             {nextBoss.name} · {track.district}
           </p>
+          <p className="mt-1 text-sm text-muted">
+            Mobil: <span className="text-fg">{nextBoss.carName}</span>
+          </p>
           <p className="mt-2 text-sm leading-relaxed">{nextMission.blurb}</p>
           <p className="mt-3 font-display text-amber">{formatCash(nextMission.purse)} KR jika posisi 1</p>
         </article>
@@ -322,21 +325,23 @@ function Home({
           Mobil aktif: {car.name}. Keyboard: W gas, S rem, A kiri, D kanan, Spasi nitro, Shift drift, R reset. HP: tombol di layar. Gamepad: stik belok, RT gas.
         </p>
       </section>
-      <aside className="hidden flex-col justify-between border-l border-line px-8 py-6 lg:flex">
+      <aside className="hidden flex-col justify-between gap-4 border-l border-line px-8 py-6 lg:flex">
         <p className="font-display text-sm tracking-widest text-muted">BLACKLIST</p>
-        <ol className="flex flex-col gap-3">
-          {BOSSES.map((item, index) => {
+        <ol className="flex max-h-[calc(100dvh-13rem)] flex-col gap-2 overflow-y-auto pr-1">
+          {BOSSES.map((item) => {
             const open = isBossUnlocked(save.cleared, item);
             const done = item.missions.every((m) => save.cleared.includes(m.id));
             const hot = item.id === nextBoss.id;
             return (
-              <li key={item.id} className={`flex items-center gap-4 border-b border-line py-3 ${hot ? "text-fg" : "text-muted"}`}>
-                <span className="w-10 font-display text-2xl text-amber">{String(index + 1).padStart(2, "0")}</span>
-                <span className="flex-1">
-                  <span className="block font-display text-2xl leading-none">{item.name}</span>
-                  <span className="text-sm">{item.title}</span>
+              <li key={item.id} className={`flex items-center gap-4 border-b border-line py-2 ${hot ? "text-fg" : "text-muted"}`}>
+                <span className="w-10 font-display text-2xl text-amber">{String(item.rank).padStart(2, "0")}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-display text-xl leading-none">{item.name}</span>
+                  <span className="block truncate text-xs">
+                    {item.title} · {item.carName}
+                  </span>
                 </span>
-                {done ? <Check className="size-5 text-amber" /> : open ? null : <Lock className="size-5" />}
+                {done ? <Check className="size-5 shrink-0 text-amber" /> : open ? null : <Lock className="size-5 shrink-0" />}
               </li>
             );
           })}
@@ -362,9 +367,9 @@ function Blacklist({
         <ChevronLeft className="size-5" /> Kembali
       </button>
       <h1 className="font-display text-5xl leading-none">Daftar Hitam</h1>
-      <p className="text-sm text-muted">Lima bos. Tiga misi tiap distrik. Duel bos membuka peringkat di atasnya.</p>
+      <p className="text-sm text-muted">{BOSSES.length} bos. Tiga misi tiap distrik. Duel bos membuka peringkat di atasnya.</p>
       <ul className="flex flex-col gap-3">
-        {BOSSES.map((item, index) => {
+        {BOSSES.map((item) => {
           const open = isBossUnlocked(save.cleared, item);
           const done = item.missions.filter((m) => save.cleared.includes(m.id)).length;
           return (
@@ -375,14 +380,17 @@ function Blacklist({
                 onClick={() => onOpen(item.id)}
                 className="flex w-full items-center gap-4 rounded-xl border border-line bg-surface p-4 text-left disabled:opacity-50"
               >
-                <span className="font-display text-3xl text-amber">{String(index + 1).padStart(2, "0")}</span>
-                <span className="flex-1">
+                <span className="font-display text-3xl text-amber">{String(item.rank).padStart(2, "0")}</span>
+                <span className="min-w-0 flex-1">
                   <span className="block font-display text-2xl leading-none">{item.name}</span>
-                  <span className="text-sm text-muted">
+                  <span className="mt-1 block truncate text-sm text-muted">
+                    {item.title} · {item.carName}
+                  </span>
+                  <span className="block text-xs text-muted">
                     {getTrack(item.trackId).name} · {done}/3 misi
                   </span>
                 </span>
-                {open ? <ChevronLeft className="size-5 rotate-180" /> : <Lock className="size-5 text-muted" />}
+                {open ? <ChevronLeft className="size-5 shrink-0 rotate-180" /> : <Lock className="size-5 shrink-0 text-muted" />}
               </button>
             </li>
           );
@@ -415,6 +423,11 @@ function BossBoard({
         {track.name} · {track.district}
       </p>
       <p className="max-w-lg text-base">{boss.quote}</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-surface px-4 py-3">
+        <span className="size-3 rounded-full border border-line" style={{ background: boss.color }} />
+        <span className="text-xs tracking-widest text-muted">MOBIL BOS</span>
+        <span className="font-display text-xl leading-none">{boss.carName}</span>
+      </div>
       <ul className="flex flex-col gap-3">
         {boss.missions.map((mission, index) => {
           const open = isMissionUnlocked(save.cleared, boss, index);
@@ -795,6 +808,9 @@ function RaceScreen({
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-bg/80 p-5">
           <div className="w-full max-w-sm rounded-xl border border-line bg-surface p-5">
             <h2 className="font-display text-4xl">Jeda</h2>
+            <p className="mt-1 text-sm text-muted">
+              {boss.name} · {boss.carName}
+            </p>
             <p className="mt-2 text-sm text-muted">A belok kiri. D belok kanan. Spasi nitro.</p>
             <div className="mt-4 flex flex-col gap-2">
               <button type="button" className={primary} onClick={() => setPaused(false)}>

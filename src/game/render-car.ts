@@ -27,6 +27,9 @@ export function buildCarVisual(ctx: BuildCtx, car: CarSim, player: boolean): Car
   const group = new THREE.Group();
 
   const paintColor = new THREE.Color(car.color);
+  const lightPaint = paintColor.r * 0.35 + paintColor.g * 0.5 + paintColor.b * 0.15 > 0.42;
+  const accentColor = new THREE.Color(car.accent ?? (lightPaint ? "#14161b" : "#f3eee2"));
+  const caliperColor = new THREE.Color(car.accent ?? "#d92332");
   const paint = keep(
     new THREE.MeshPhysicalMaterial({
       color: paintColor,
@@ -205,10 +208,9 @@ export function buildCarVisual(ctx: BuildCtx, car: CarSim, player: boolean): Car
     add(rbox(0.12, 0.03, 0.05, 0.012), dark, s * 0.94, 0.89, -0.52, false);
   }
 
-  const lightPaint = paintColor.r * 0.35 + paintColor.g * 0.5 + paintColor.b * 0.15 > 0.42;
   const stripeMat = keep(
     new THREE.MeshStandardMaterial({
-      color: lightPaint ? 0x14161b : 0xf3eee2,
+      color: accentColor,
       roughness: 0.3,
       metalness: 0.35,
     }),
@@ -279,10 +281,10 @@ export function buildCarVisual(ctx: BuildCtx, car: CarSim, player: boolean): Car
   const discMat = keep(new THREE.MeshStandardMaterial({ color: 0x5a606b, metalness: 0.85, roughness: 0.38 }));
   const caliperMat = keep(
     new THREE.MeshStandardMaterial({
-      color: 0xd92332,
+      color: caliperColor,
       roughness: 0.35,
       metalness: 0.4,
-      emissive: new THREE.Color(0xd92332),
+      emissive: caliperColor.clone(),
       emissiveIntensity: 0.25,
     }),
   );

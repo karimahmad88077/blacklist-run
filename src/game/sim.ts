@@ -14,6 +14,7 @@ export type CarSim = {
   isPlayer: boolean;
   isBoss: boolean;
   color: string;
+  accent?: string;
   kit: number;
   x: number;
   z: number;
@@ -123,7 +124,8 @@ export class RaceSim {
           isPlayer: false,
           isBoss: true,
           color: boss.color,
-          kit: 2,
+          accent: boss.accent,
+          kit: boss.kit,
           lane: 1.6,
           accel: b.accel * (0.9 + 0.14 * mission.skill),
           maxSpeed: b.maxSpeed * (0.9 + 0.12 * mission.skill),
