@@ -158,6 +158,14 @@ const _desired = new THREE.Vector3();
 const _look = new THREE.Vector3();
 const _up = new THREE.Vector3();
 
+function damp(rate: number, dt: number): number {
+  return 1 - Math.exp(-rate * dt);
+}
+
+function wrapAngle(a: number): number {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
+
 export class RaceGraphics {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -174,6 +182,14 @@ export class RaceGraphics {
   private sunOffset = new THREE.Vector3(0.55, 0.62, -0.42).normalize().multiplyScalar(100);
   private lookS = new THREE.Vector3();
   private camReady = false;
+  private camYaw = 0;
+  private camDist = 6;
+  private camHeight = 2.05;
+  private camFov = 64;
+  private camRoll = 0;
+  private steerS = 0;
+  private bodyRoll: number[] = [];
+  private steerVis: number[] = [];
   private shake = 0;
   private mapCtx: CanvasRenderingContext2D | null;
   private bounds = { minX: 0, maxX: 1, minZ: 0, maxZ: 1 };
@@ -201,7 +217,7 @@ export class RaceGraphics {
     this.renderer.setClearColor(0x0a0d14, 1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.camera = new THREE.PerspectiveCamera(66, 1, 0.2, 1500);
+    this.camera = new THREE.PerspectiveCamera(64, 1, 0.2, 1500);
     this.mapCtx = map.getContext("2d");
     this.blobTex = this.keep(blobTexture());
     this.glowTex = this.keep(glowTexture());
@@ -751,9 +767,31 @@ export class RaceGraphics {
     const track = this.track;
     if (!track) return;
     const player = sim.player;
-    const fx = -Math.sin(player.yaw);
-    const fz = -Math.cos(player.yaw);
-    _desired.set(player.x - fx * 6.1, 2.2, player.z - fz * 6.1);
+    const speed = Math.abs(player.speed);
+    const boost = player.boost > 0 && !reduceMotion;
+    // Most Wanted style chase cam: the horizon stays level, the camera swings
+    // after the car on a damped rail (no lag along the road), pulls back and
+    // widens its FOV with speed, and leads the look point gently into a turn.
+    const first = !this.camReady;
+    if (first) {
+      this.camYaw = player.yaw;
+      this.camDist = 5.9 + Math.min(1.9, speed * 0.024);
+      this.camHeight = 2.05 + Math.min(0.35, speed * 0.008);
+      this.camFov = 64 + Math.min(17, speed * 0.21) + (boost ? 6 : 0);
+      this.camRoll = 0;
+      this.steerS = reduceMotion ? 0 : player.steer;
+      this.camReady = true;
+    }
+    const dyaw = wrapAngle(player.yaw - this.camYaw);
+    if (Math.abs(dyaw) > 1.6) this.camYaw = player.yaw;
+    else this.camYaw = wrapAngle(this.camYaw + dyaw * damp(reduceMotion ? 16 : 5.0, dt));
+    this.steerS += ((reduceMotion ? 0 : player.steer) - this.steerS) * damp(5.5, dt);
+    this.camDist += (5.9 + Math.min(1.9, speed * 0.024) + (boost ? 0.5 : 0) - this.camDist) * damp(3.0, dt);
+    this.camHeight += (2.05 + Math.min(0.35, speed * 0.008) - this.camHeight) * damp(2.6, dt);
+
+    const cfx = -Math.sin(this.camYaw);
+    const cfz = -Math.cos(this.camYaw);
+    _desired.set(player.x - cfx * this.camDist, this.camHeight, player.z - cfz * this.camDist);
     const camPr = project(track, _desired.x, _desired.z, player.seg, 6);
     const limit = track.width * 0.42;
     if (Math.abs(camPr.lat) > limit) {
@@ -761,29 +799,33 @@ export class RaceGraphics {
       _desired.x = camPr.x + camPr.rx * sign * limit;
       _desired.z = camPr.z + camPr.rz * sign * limit;
     }
-    _look.set(player.x + fx * 12, 0.95, player.z + fz * 12);
-    const k = 1 - Math.exp(-(reduceMotion ? 14 : 4.2) * dt);
-    if (!this.camReady) {
-      this.camera.position.copy(_desired);
-      this.lookS.copy(_look);
-      this.camReady = true;
-    } else {
-      this.camera.position.lerp(_desired, k);
-      this.lookS.lerp(_look, 1 - Math.exp(-6 * dt));
-    }
+    this.camera.position.copy(_desired);
+
+    const lookYaw = this.camYaw + this.steerS * (reduceMotion ? 0 : 0.07);
+    const lookDist = 8.5 + Math.min(6.5, speed * 0.12);
+    _look.set(
+      player.x - Math.sin(lookYaw) * lookDist,
+      1.05,
+      player.z - Math.cos(lookYaw) * lookDist,
+    );
+    if (first) this.lookS.copy(_look);
+    else this.lookS.lerp(_look, damp(reduceMotion ? 20 : 12, dt));
+
     if (this.shake > 0.002) {
-      this.camera.position.x += (Math.random() - 0.5) * this.shake;
-      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.6;
+      const st = performance.now() * 0.001;
+      this.camera.position.x += Math.sin(st * 47) * this.shake * 0.45;
+      this.camera.position.y += Math.sin(st * 59 + 1.3) * this.shake * 0.7;
     }
-    const rx = Math.cos(player.yaw);
-    const rz = -Math.sin(player.yaw);
-    const bank = reduceMotion ? 0 : player.steer * 0.16;
-    _up.set(-rx * bank, 1, -rz * bank).normalize();
+    this.camRoll += ((reduceMotion ? 0 : this.steerS * 0.022) - this.camRoll) * damp(3.4, dt);
+    const rx = Math.cos(lookYaw);
+    const rz = -Math.sin(lookYaw);
+    _up.set(-rx * this.camRoll, 1, -rz * this.camRoll).normalize();
     this.camera.up.copy(_up);
     this.camera.lookAt(this.lookS);
-    const fov = 68 + Math.min(16, Math.abs(player.speed) * 0.2) + (player.boost > 0 ? 7 : 0);
-    if (Math.abs(this.camera.fov - fov) > 0.05) {
-      this.camera.fov += (fov - this.camera.fov) * (1 - Math.exp(-4 * dt));
+    const fovTarget = 64 + Math.min(17, speed * 0.21) + (boost ? 6 : 0);
+    this.camFov += (fovTarget - this.camFov) * damp(3.0, dt);
+    if (Math.abs(this.camera.fov - this.camFov) > 0.01) {
+      this.camera.fov = this.camFov;
       this.camera.updateProjectionMatrix();
     }
     if (this.sky) {
@@ -805,20 +847,26 @@ export class RaceGraphics {
       const car = sim.cars[i]!;
       const vis = this.visuals[i];
       if (!vis) continue;
+      const steerPrev = this.steerVis[i] ?? 0;
+      const steerNow = reduceMotion ? 0 : steerPrev + (car.steer - steerPrev) * damp(11, dt);
+      this.steerVis[i] = steerNow;
+      const rollPrev = this.bodyRoll[i] ?? 0;
+      const rollNow = rollPrev + (-steerNow * 0.035 - rollPrev) * damp(9, dt);
+      this.bodyRoll[i] = rollNow;
       vis.group.position.set(car.x, 0, car.z);
-      vis.group.rotation.set(0, car.yaw, reduceMotion ? 0 : -car.steer * 0.035);
+      vis.group.rotation.set(0, car.yaw, rollNow);
       const spin = (car.speed * dt) / 0.375;
       for (const w of vis.wheels) w.rotateX(spin);
-      for (const w of vis.steer) w.rotation.y = -car.steer * 0.38;
+      for (const w of vis.steer) w.rotation.y = -steerNow * 0.38;
       vis.flame.visible = car.boost > 0;
       vis.flame.scale.setScalar(car.boost > 0 ? 0.9 + Math.random() * 0.45 : 1);
       const lit = car.braking || car.speed < 1.5;
       for (const m of vis.brakes) m.emissiveIntensity = lit ? 3.4 : 0.55;
     }
-    this.shake = reduceMotion ? 0 : this.shake * Math.exp(-3 * Math.max(dt, 0.016));
+    this.shake = reduceMotion ? 0 : this.shake * Math.exp(-5 * Math.max(dt, 0.016));
     if (this.gradePass) {
       const pull = Math.max(0, Math.abs(player.speed) - 26);
-      this.gradePass.uniforms["amount"].value = reduceMotion ? 0 : Math.min(0.036, pull * 0.0014);
+      this.gradePass.uniforms["amount"].value = reduceMotion ? 0 : Math.min(0.018, pull * 0.0007);
       this.gradePass.uniforms["time"].value = reduceMotion ? 0 : t;
     }
     if (this.bloom) this.bloom.strength = (this.coarse ? 0.15 : 0.19) + (player.boost > 0 ? 0.08 : 0);

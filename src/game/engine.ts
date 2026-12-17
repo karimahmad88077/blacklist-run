@@ -102,7 +102,7 @@ export class RaceEngine {
   respawn(): void {
     if (this.sim.phase !== "run") return;
     this.sim.respawn();
-    this.view.bump(0.08);
+    this.view.bump(0.05);
   }
 
   destroy(): void {
@@ -199,7 +199,6 @@ export class RaceEngine {
     if (player.nextCp !== this.lastCp) {
       this.lastCp = player.nextCp;
       this.audio.blip(player.nextCp === 1 ? 880 : 640);
-      this.view.bump(0.06);
     }
     this.audio.update(player.speed, input.throttle, player.boost > 0);
   }
